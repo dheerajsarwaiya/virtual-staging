@@ -12,9 +12,17 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from backend.calibration import calibrate
+from backend.calibration import _quad_object_points, calibrate
 from backend.frame import FRAME_SIZE, padded_to_raw, raw_to_padded, resize_and_pad
 from backend.synthetic import intrinsics, look_at_world_to_camera, project
+
+
+def _sides_and_diagonal(world_quad):
+    """4 side lengths [s01,s12,s23,s30] + diagonal (corner1<->corner3) from world corners."""
+    p = [np.asarray(c, float) for c in world_quad]
+    sides = [np.linalg.norm(p[(i + 1) % 4] - p[i]) for i in range(4)]
+    diagonal = float(np.linalg.norm(p[2] - p[0]))
+    return sides, diagonal
 
 # --- shared synthetic ground truth -----------------------------------------------
 
@@ -108,6 +116,75 @@ def test_ceiling_correspondence_hardens_and_reports_height():
     assert cal.ceiling_height_m == 2.65
     assert cal.reproj_error_px < 1.0
     assert abs(cal.camera_height_m - CAM_HEIGHT) < 0.02
+
+
+# --- measured-quad floor (angled / non-rectangular) -------------------------------
+
+# A camera standing near a corner, strongly yawed — the "photo taken at an angle" case.
+YAW_CENTER = np.array([0.3, 1.5, -0.4])
+YAW_TARGET = np.array([2.7, 0.0, 2.9])
+
+
+def _yaw_gt(world_quad):
+    R_gt, t_gt = look_at_world_to_camera(YAW_CENTER, YAW_TARGET)
+    K_gt = intrinsics(W, H, FOCAL)
+    clicks = project(np.asarray(world_quad, float), R_gt, t_gt, K_gt)
+    return R_gt, t_gt, K_gt, clicks
+
+
+def test_quad_reconstruction_shape():
+    """_quad_object_points rebuilds the metric shape from sides + diagonal."""
+    trap = [[0, 0, 0], [3.6, 0, 0], [3.0, 0, 4.2], [0.6, 0, 4.2]]
+    sides, diag = _sides_and_diagonal(trap)
+    objp = _quad_object_points(sides, diag)
+    expected = np.array(trap, float)
+    assert np.allclose(objp, expected, atol=1e-6), objp
+
+
+def test_rectangle_via_quad_matches_dims_path():
+    """A rectangle expressed as sides+diagonal calibrates like the {w,l} path (reproj~0)."""
+    rect = [[0, 0, 0], [3.6, 0, 0], [3.6, 0, 4.2], [0, 0, 4.2]]
+    sides, diag = _sides_and_diagonal(rect)
+    _, _, _, clicks = _yaw_gt(rect)
+    cal = calibrate(_blank_padded(), [tuple(c) for c in clicks],
+                    floor_quad_m={"sides": sides, "diagonal": diag})
+    assert cal.reproj_error_px < 1.0, cal.reproj_error_px
+    assert np.allclose(cal.floor_polygon, [[0, 0], [3.6, 0], [3.6, 4.2], [0, 4.2]], atol=1e-3)
+    assert np.allclose(cal.wall_dirs, [[1, 0, 0], [0, 0, 1]], atol=1e-6)
+
+
+def test_trapezoid_quad_recovers_where_rectangle_fails():
+    """The non-rectangular floor that reproj'd at ~99px under {w,l} now fits at ~0px."""
+    trap = [[0, 0, 0], [3.6, 0, 0], [3.0, 0, 4.2], [0.6, 0, 4.2]]
+    sides, diag = _sides_and_diagonal(trap)
+    _, _, _, clicks = _yaw_gt(trap)
+
+    bad = calibrate(_blank_padded(), [tuple(c) for c in clicks], {"w": 3.6, "l": 4.2})
+    good = calibrate(_blank_padded(), [tuple(c) for c in clicks],
+                     floor_quad_m={"sides": sides, "diagonal": diag})
+    assert bad.reproj_error_px > 20        # rectangle model can't fit the trapezoid
+    assert good.reproj_error_px < 1.0      # measured quad fits it
+    assert np.allclose(good.floor_polygon, [[0, 0], [3.6, 0], [3.0, 4.2], [0.6, 4.2]], atol=1e-3)
+
+
+def test_inconsistent_lengths_raise():
+    with pytest.raises(ValueError):
+        _quad_object_points([1.0, 1.0, 1.0, 1.0], 10.0)  # diagonal can't close
+
+
+def test_far_wall_tops_harden_tilt():
+    """Two far-wall top corners (partial wall_tops) keep the solve accurate."""
+    rect = [[0, 0, 0], [3.6, 0, 0], [3.6, 0, 4.2], [0, 0, 4.2]]
+    R_gt, t_gt, K_gt, clicks = _yaw_gt(rect)
+    h = 2.6
+    # Tops above the two FAR corners (indices 2 and 3), lifted to Y=+h.
+    far = np.array([[3.6, h, 4.2], [0, h, 4.2]], float)
+    far_px = project(far, R_gt, t_gt, K_gt)
+    cal = calibrate(_blank_padded(), [tuple(c) for c in clicks], {"w": 3.6, "l": 4.2},
+                    wall_tops={"height_m": h, "tops": [[2, *far_px[0]], [3, *far_px[1]]]})
+    assert cal.reproj_error_px < 1.0
+    assert cal.ceiling_height_m == 2.6
+    assert abs(cal.camera_height_m - 1.5) < 0.02
 
 
 # --- frame contract ---------------------------------------------------------------

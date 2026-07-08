@@ -7,7 +7,6 @@ import './App.css';
 interface Staged {
   calibration: SceneCalibration;
   imageUrl: string;
-  floorDims: { w: number; l: number };
 }
 
 export default function App() {
@@ -23,13 +22,11 @@ export default function App() {
         <StagingScene
           calibration={staged.calibration}
           imageUrl={staged.imageUrl}
-          floorDims={staged.floorDims}
           onBack={() => setStaged(null)}
         />
       ) : (
         <CalibrationCanvas
-          onCalibrated={(calibration, imageUrl, _file, floorDims) =>
-            setStaged({ calibration, imageUrl, floorDims })}
+          onCalibrated={(calibration, imageUrl) => setStaged({ calibration, imageUrl })}
         />
       )}
     </div>

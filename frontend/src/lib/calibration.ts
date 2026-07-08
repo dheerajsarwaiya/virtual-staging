@@ -15,7 +15,8 @@ export interface SceneCalibration {
   camera_height_m: number;
   floor_plane: { normal: [number, number, number]; d: number };
   meters_per_unit: number;
-  wall_dirs: [number, number, number][]; // world snap axes
+  wall_dirs: [number, number, number][]; // world snap axes (from the real floor edges)
+  floor_polygon: [number, number][]; // the 4 floor corners as [x,z] on Y=0
   ceiling_height_m: number | null;
   reproj_error_px: number;
   warning?: string;

@@ -5,16 +5,20 @@ import type { SceneCalibration } from './calibration';
 export interface CalibrateRequest {
   image: File;
   floorCornersPx: [number, number][]; // RAW image pixels, 4 corners tracing the floor
-  floorDimsM: { w: number; l: number };
-  ceiling?: { height_m: number; corners_px: [number, number][] };
+  // Supply exactly one floor-shape spec:
+  floorDimsM?: { w: number; l: number }; // rectangle (meters)
+  floorQuadM?: { sides: [number, number, number, number]; diagonal: number }; // measured quad (meters)
+  // Optional wall-top clicks (e.g. the far wall) to harden the camera tilt:
+  wallTops?: { height_m: number; tops: [number, number, number][] }; // [cornerIndex, x, y] raw px
 }
 
 export async function calibrate(req: CalibrateRequest): Promise<SceneCalibration> {
   const form = new FormData();
   form.append('image', req.image);
   form.append('floor_corners_px', JSON.stringify(req.floorCornersPx));
-  form.append('floor_dims_m', JSON.stringify(req.floorDimsM));
-  if (req.ceiling) form.append('ceiling', JSON.stringify(req.ceiling));
+  if (req.floorDimsM) form.append('floor_dims_m', JSON.stringify(req.floorDimsM));
+  if (req.floorQuadM) form.append('floor_quad_m', JSON.stringify(req.floorQuadM));
+  if (req.wallTops) form.append('wall_tops', JSON.stringify(req.wallTops));
 
   const res = await fetch('/calibrate', { method: 'POST', body: form });
   if (!res.ok) {

@@ -39,25 +39,31 @@ def health() -> dict:
 @app.post("/calibrate")
 async def calibrate_endpoint(
     image: UploadFile = File(...),
-    floor_corners_px: str = Form(...),   # JSON: [[x,y],... x4] in RAW image pixels
-    floor_dims_m: str = Form(...),       # JSON: {"w": <m>, "l": <m>}
-    ceiling: Optional[str] = Form(None), # JSON: {"height_m": h, "corners_px": [...]} (raw)
+    floor_corners_px: str = Form(...),      # JSON: [[x,y],... x4] in RAW image pixels
+    floor_dims_m: Optional[str] = Form(None),   # JSON: {"w": <m>, "l": <m>} (rectangle)
+    floor_quad_m: Optional[str] = Form(None),   # JSON: {"sides":[..x4], "diagonal": <m>}
+    wall_tops: Optional[str] = Form(None),      # JSON: {"height_m": h, "tops": [[i,x,y],...]} (raw px)
 ) -> dict:
     """Calibrate from a raw photo + raw-pixel floor clicks.
 
     Clicks arrive in RAW image coordinates; we pad to the canonical frame and map them
-    raw->padded before solving, honoring the frame contract (footgun #1).
+    raw->padded before solving, honoring the frame contract (footgun #1). The floor shape
+    is a rectangle (floor_dims_m) OR a measured quadrilateral (floor_quad_m). wall_tops
+    is an optional set of wall-top clicks (e.g. the far wall) that harden the camera tilt.
     """
     try:
         corners_raw = json.loads(floor_corners_px)
-        dims = json.loads(floor_dims_m)
-        ceiling_obj = json.loads(ceiling) if ceiling else None
+        dims = json.loads(floor_dims_m) if floor_dims_m else None
+        quad = json.loads(floor_quad_m) if floor_quad_m else None
+        wall_obj = json.loads(wall_tops) if wall_tops else None
     except json.JSONDecodeError as e:
         raise HTTPException(status_code=422, detail=f"invalid JSON in form field: {e}")
 
     if not isinstance(corners_raw, list) or len(corners_raw) != 4:
         raise HTTPException(status_code=422, detail="floor_corners_px must be exactly 4 [x,y] points")
-    if not isinstance(dims, dict) or "w" not in dims or "l" not in dims:
+    if quad is None and dims is None:
+        raise HTTPException(status_code=422, detail="supply floor_dims_m (rectangle) or floor_quad_m (quad)")
+    if dims is not None and (not isinstance(dims, dict) or "w" not in dims or "l" not in dims):
         raise HTTPException(status_code=422, detail='floor_dims_m must be {"w":<m>,"l":<m>}')
 
     raw = await image.read()
@@ -71,19 +77,20 @@ async def calibrate_endpoint(
 
     # Map every wire coordinate raw -> padded frame.
     corners_padded = [raw_to_padded(tuple(pt), crop_box, orig_size) for pt in corners_raw]
-    if ceiling_obj is not None and "corners_px" in ceiling_obj:
-        ceiling_obj = {
-            "height_m": ceiling_obj["height_m"],
-            "corners_px": [raw_to_padded(tuple(pt), crop_box, orig_size)
-                           for pt in ceiling_obj["corners_px"]],
-        }
+    if wall_obj is not None:
+        # tops = [[corner_index, x, y], ...] in raw px -> padded
+        mapped = []
+        for i, x, y in wall_obj["tops"]:
+            mx, my = raw_to_padded((x, y), crop_box, orig_size)
+            mapped.append([int(i), mx, my])
+        wall_obj = {"height_m": wall_obj["height_m"], "tops": mapped}
 
     exif_focal = read_exif_focal_px(pil)
 
     try:
         result = calibrate(
-            padded, corners_padded, dims,
-            ceiling=ceiling_obj, exif_focal=exif_focal, crop_box=crop_box,
+            padded, corners_padded, floor_dims_m=dims, floor_quad_m=quad,
+            wall_tops=wall_obj, exif_focal=exif_focal, crop_box=crop_box,
         )
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
