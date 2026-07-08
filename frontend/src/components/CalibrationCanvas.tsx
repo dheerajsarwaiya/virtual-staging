@@ -8,10 +8,10 @@ interface Props {
 }
 
 type Shape = 'rect' | 'quad';
-type RefMode = 'none' | 'corners' | 'farwall';
+type RefMode = 'none' | 'ceiling' | 'corners' | 'farwall';
 type Pt = [number, number];
 
-const REF_WANTED: Record<RefMode, number> = { none: 0, corners: 4, farwall: 2 };
+const REF_WANTED: Record<RefMode, number> = { none: 0, ceiling: 4, corners: 4, farwall: 2 };
 
 function LengthField({ label, value, onChange }: {
   label: string; value: string; onChange: (v: string) => void;
@@ -45,9 +45,9 @@ export function CalibrationCanvas({ onCalibrated }: Props) {
   const [diag, setDiag] = useState("18' 5\"");
   const [quadConstraint, setQuadConstraint] = useState<'diagonal' | 'right'>('right');
   const [rightCorner, setRightCorner] = useState(0); // 0-based corner known to be 90°
-  // Height reference
-  const [refMode, setRefMode] = useState<RefMode>('corners');
-  const [refHeight, setRefHeight] = useState("1'");
+  // Height reference (default: fit a box using the ceiling corners — most robust)
+  const [refMode, setRefMode] = useState<RefMode>('ceiling');
+  const [refHeight, setRefHeight] = useState("8'");
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -85,14 +85,14 @@ export function CalibrationCanvas({ onCalibrated }: Props) {
   function onSetRefMode(m: RefMode) {
     setRefMode(m);
     setRefClicks([]);
-    setRefHeight(m === 'farwall' ? "8'" : "1'");
+    setRefHeight(m === 'corners' ? "1'" : "8'"); // room/wall height vs a 1 ft mark
   }
 
-  // Which floor corner each reference click belongs to. 'corners' mode is in order
-  // (ref i sits above corner i); 'farwall' picks the nearest floor corner.
+  // Which floor corner each reference click belongs to. 'ceiling'/'corners' are in
+  // order (ref i sits above corner i); 'farwall' picks the nearest floor corner.
   const refIndices = useMemo(
     () => refClicks.map((w, i) => {
-      if (refMode === 'corners') return i;
+      if (refMode === 'ceiling' || refMode === 'corners') return i;
       let best = 0, bestD = Infinity;
       clicks.forEach((c, j) => {
         const d = (c[0] - w[0]) ** 2 + (c[1] - w[1]) ** 2;
@@ -140,9 +140,11 @@ export function CalibrationCanvas({ onCalibrated }: Props) {
     || (parseFeetInches(refHeight) > 0 && refClicks.length === refWanted);
   const ready = !!file && clicks.length === 4 && lengthsOk && refOk;
 
-  const refLabel = refMode === 'corners'
-    ? `Click ~${refHeight || '1 ft'} above each corner, in order 1→2→3→4. ${refClicks.length}/4`
-    : `Click the 2 top corners of the FAR wall. ${refClicks.length}/2`;
+  const refLabel = refMode === 'ceiling'
+    ? `Now click the 4 CEILING corners directly above each floor corner, in order 1→2→3→4. ${refClicks.length}/4`
+    : refMode === 'corners'
+      ? `Click ~${refHeight || '1 ft'} above each corner, in order 1→2→3→4. ${refClicks.length}/4`
+      : `Click the 2 top corners of the FAR wall. ${refClicks.length}/2`;
   const hint = phase === 'floor'
     ? `Click the 4 floor corners in order, tracing the perimeter (corner 1→2 is the ${shape === 'rect' ? 'width' : 'first side'} edge). ${clicks.length}/4`
     : phase === 'ref' ? refLabel : 'All set — Calibrate.';
@@ -194,15 +196,17 @@ export function CalibrationCanvas({ onCalibrated }: Props) {
         )}
 
         <h3>Height reference</h3>
-        <p className="hint tiny">Fixes the vertical scale so tall/near objects don't blow up. Recommended.</p>
+        <p className="hint tiny">Fixes the vertical scale so tall/near objects don't blow up. Ceiling is most accurate — it fits a box to the room.</p>
         <div className="seg vert">
+          <button className={refMode === 'ceiling' ? 'on' : 'off'} onClick={() => onSetRefMode('ceiling')}>Ceiling (box)</button>
           <button className={refMode === 'corners' ? 'on' : 'off'} onClick={() => onSetRefMode('corners')}>1 ft / corner</button>
           <button className={refMode === 'farwall' ? 'on' : 'off'} onClick={() => onSetRefMode('farwall')}>Far wall</button>
           <button className={refMode === 'none' ? 'on' : 'off'} onClick={() => onSetRefMode('none')}>None</button>
         </div>
         {refMode !== 'none' && (
           <div className="fields">
-            <LengthField label={refMode === 'corners' ? 'Height / corner' : 'Wall height'}
+            <LengthField
+              label={refMode === 'ceiling' ? 'Ceiling height' : refMode === 'corners' ? 'Height / corner' : 'Wall height'}
               value={refHeight} onChange={setRefHeight} />
           </div>
         )}
@@ -221,6 +225,20 @@ export function CalibrationCanvas({ onCalibrated }: Props) {
       {imageUrl && (
         <div className="image-wrap">
           <img ref={imgRef} src={imageUrl} alt="room" onClick={onImageClick} draggable={false} />
+          {(() => {
+            const nw = imgRef.current?.naturalWidth ?? 1;
+            const nh = imgRef.current?.naturalHeight ?? 1;
+            const poly = (pts: Pt[]) => pts.map((p) => `${p[0]},${p[1]}`).join(' ');
+            return (
+              <svg className="wire" viewBox={`0 0 ${nw} ${nh}`} preserveAspectRatio="none">
+                {clicks.length === 4 && <polygon points={poly(clicks)} className="floor-wire" />}
+                {refMode === 'ceiling' && refClicks.length === 4 && <polygon points={poly(refClicks)} className="ceil-wire" />}
+                {refMode === 'ceiling' && clicks.map((c, i) => refClicks[i] && (
+                  <line key={i} x1={c[0]} y1={c[1]} x2={refClicks[i][0]} y2={refClicks[i][1]} className="vert-wire" />
+                ))}
+              </svg>
+            );
+          })()}
           {clicks.map((c, i) => {
             const nw = imgRef.current?.naturalWidth ?? 1;
             const nh = imgRef.current?.naturalHeight ?? 1;
@@ -232,7 +250,8 @@ export function CalibrationCanvas({ onCalibrated }: Props) {
           {refClicks.map((c, i) => {
             const nw = imgRef.current?.naturalWidth ?? 1;
             const nh = imgRef.current?.naturalHeight ?? 1;
-            const label = refMode === 'corners' ? `${refIndices[i] + 1}′` : 'T';
+            const label = refMode === 'farwall' ? 'T'
+              : refMode === 'corners' ? `${refIndices[i] + 1}′` : `${refIndices[i] + 1}`;
             return (
               <div key={`r${i}`} className="marker vert"
                 style={{ left: `${(c[0] / nw) * 100}%`, top: `${(c[1] / nh) * 100}%` }}>{label}</div>

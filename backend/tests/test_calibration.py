@@ -277,6 +277,45 @@ def test_1ft_reference_recovers_focal_and_clears_tip():
     assert cal.warning is None
 
 
+def test_cuboid_ceiling_recovers_focal_and_is_most_robust():
+    """Fit a box: 4 floor + 4 ceiling corners at the room height. The large vertical
+    baseline locks the focal/vertical scale — the most robust option, beating the small
+    1 ft reference under click noise."""
+    gt_focal = 900.0  # != seed
+    K_gt = intrinsics(W, H, gt_focal)
+    R_gt, t_gt = look_at_world_to_camera(np.array([FLOOR_W / 2, 1.5, -1.2]),
+                                         np.array([FLOOR_W / 2, 0.0, FLOOR_L / 2]))
+    floor = _floor_corners_world()
+    room_h = 2.5
+    ceil = floor.copy(); ceil[:, 1] = room_h
+    fc = project(floor, R_gt, t_gt, K_gt)
+    cc = project(ceil, R_gt, t_gt, K_gt)
+    tops = [[i, float(cc[i][0]), float(cc[i][1])] for i in range(4)]
+    cal = calibrate(_blank_padded(), [tuple(c) for c in fc], {"w": FLOOR_W, "l": FLOOR_L},
+                    wall_tops={"height_m": room_h, "tops": tops})
+    assert cal.reproj_error_px < 1.0
+    assert abs(cal.K[0][0] - gt_focal) / gt_focal < 0.05
+    assert abs(cal.camera_height_m - 1.5) < 0.03
+    assert cal.ceiling_height_m == room_h
+
+    # Under click noise, the tall ceiling baseline beats a 1 ft reference.
+    above = floor.copy(); above[:, 1] = 0.3048
+    ac = project(above, R_gt, t_gt, K_gt)
+    rng = np.random.default_rng(7)
+    e_ceil, e_1ft = [], []
+    for _ in range(30):
+        fcn = fc + rng.normal(0, 2.0, fc.shape)
+        ccn = cc + rng.normal(0, 2.0, cc.shape)
+        acn = ac + rng.normal(0, 2.0, ac.shape)
+        ce = calibrate(_blank_padded(), [tuple(c) for c in fcn], {"w": FLOOR_W, "l": FLOOR_L},
+                       wall_tops={"height_m": room_h, "tops": [[i, *ccn[i]] for i in range(4)]})
+        ft = calibrate(_blank_padded(), [tuple(c) for c in fcn], {"w": FLOOR_W, "l": FLOOR_L},
+                       wall_tops={"height_m": 0.3048, "tops": [[i, *acn[i]] for i in range(4)]})
+        e_ceil.append(abs(ce.camera_height_m - 1.5))
+        e_1ft.append(abs(ft.camera_height_m - 1.5))
+    assert np.mean(e_ceil) < np.mean(e_1ft)  # bigger baseline => more robust
+
+
 def test_1ft_reference_improves_height_under_click_noise():
     """The real value of the 1 ft reference: off-plane points stabilize focal recovery
     against imprecise clicks, so heights are more accurate."""
