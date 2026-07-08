@@ -8,6 +8,7 @@ are correct, not merely self-consistent).
 
 from __future__ import annotations
 
+import cv2
 import numpy as np
 import pytest
 from PIL import Image
@@ -314,6 +315,32 @@ def test_cuboid_ceiling_recovers_focal_and_is_most_robust():
         e_ceil.append(abs(ce.camera_height_m - 1.5))
         e_1ft.append(abs(ft.camera_height_m - 1.5))
     assert np.mean(e_ceil) < np.mean(e_1ft)  # bigger baseline => more robust
+
+
+def test_inconsistent_ceiling_falls_back_to_exact_floor_fit():
+    """The reported bug: bad ceiling/height clicks must NOT wreck the floor. The floor
+    (4 coplanar points) still fits exactly and reprojects onto the clicked corners; the
+    height inconsistency is flagged, not silently baked into a small/shifted floor."""
+    K_gt = intrinsics(W, H, 900.0)
+    R_gt, t_gt = look_at_world_to_camera(np.array([FLOOR_W / 2, 1.45, -1.2]),
+                                         np.array([FLOOR_W / 2, 0.0, FLOOR_L / 2]))
+    floor = _floor_corners_world()
+    fc = project(floor, R_gt, t_gt, K_gt)
+    ceil = floor.copy(); ceil[:, 1] = 2.5
+    cc = project(ceil, R_gt, t_gt, K_gt) + np.array([120.0, -90.0])  # grossly mis-placed ceiling
+
+    cal = calibrate(_blank_padded(), [tuple(c) for c in fc], {"w": FLOOR_W, "l": FLOOR_L},
+                    wall_tops={"height_m": 2.5, "tops": [[i, *cc[i]] for i in range(4)]})
+
+    # Floor fit is good despite the bad ceiling, and it reprojects onto the clicked floor.
+    assert cal.reproj_error_px < 5.0, cal.reproj_error_px
+    assert cal.warning and "inconsistent" in cal.warning
+    K, R, t = np.array(cal.K), np.array(cal.R), np.array(cal.t)
+    rvec, _ = cv2.Rodrigues(R)
+    world_floor = np.array([[p[0], 0.0, p[1]] for p in cal.floor_polygon])
+    proj, _ = cv2.projectPoints(world_floor, rvec, t.reshape(3, 1), K, None)
+    err = np.linalg.norm(proj.reshape(-1, 2) - fc, axis=1).max()
+    assert err < 5.0, f"floor outline drifted {err:.1f}px from the clicked corners"
 
 
 def test_1ft_reference_improves_height_under_click_noise():

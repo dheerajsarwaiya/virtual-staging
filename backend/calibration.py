@@ -316,23 +316,33 @@ def _wall_top_correspondences(objp_floor, wall_tops):
 def _solve_scene(objp_floor, imgp, vertical, W, H, exif_focal):
     """Recover K + pose for one floor orientation, adding vertical references if given.
 
-    Focal (fx=fy) is always recovered, never taken from the seed — a wrong focal = wrong
-    field of view = wrong vertical scale. A height reference adds off-plane points that
-    make focal recovery robust to imprecise clicks. Returns
-    (K, rvec, tvec, R, rms, ceiling_height_m, height_warning).
+    The 4 floor corners are coplanar, so a homography fits them exactly — the FLOOR fit is
+    always well-determined and matches the clicked floor. A height reference then nails the
+    focal/vertical scale. But if the ceiling/height clicks are inconsistent (mis-placed
+    nodes, a wrong wall height), the joint 8-point solve would blow up and corrupt the
+    floor too. So we fit the floor first, use the vertical points only when they're
+    consistent, and otherwise keep the exact floor fit and warn.
+
+    Returns (K, rvec, tvec, R, rms, ceiling_height_m, warning).
     """
-    ceiling_height_m = None
-    height_warning = None
-    if vertical is not None:
-        ceiling_height_m, extra_obj, extra_px = _wall_top_correspondences(objp_floor, vertical)
-        objp_solve = np.vstack([objp_floor, extra_obj])
-        imgp_solve = np.vstack([imgp.reshape(-1, 2), extra_px]).reshape(-1, 1, 2)
-    else:
-        objp_solve, imgp_solve = objp_floor, imgp
-        height_warning = ("tip: add a ~1 ft height reference to lock the vertical scale "
-                          "(recommended for real photos)")
-    K, rvec, tvec, R, rms = _refine_focal_full(objp_solve, imgp_solve, W, H, exif_focal)
-    return K, rvec, tvec, R, rms, ceiling_height_m, height_warning
+    Kf, rvf, tvf, Rf, rmsf = _refine_focal_full(objp_floor, imgp, W, H, exif_focal)
+    if vertical is None:
+        tip = ("tip: add a height reference (fit the ceiling corners) to lock the vertical "
+               "scale — recommended for real photos")
+        return Kf, rvf, tvf, Rf, rmsf, None, tip
+
+    ceiling_height_m, extra_obj, extra_px = _wall_top_correspondences(objp_floor, vertical)
+    objp_all = np.vstack([objp_floor, extra_obj])
+    imgp_all = np.vstack([imgp.reshape(-1, 2), extra_px]).reshape(-1, 1, 2)
+    Ka, rva, tva, Ra, rmsa = _refine_focal_full(objp_all, imgp_all, W, H, exif_focal)
+
+    # Use the richer 8-point solve only when the vertical points actually fit; otherwise
+    # keep the exact floor fit (so the floor still matches the box) and flag the height.
+    if rmsa <= max(3.0 * rmsf, REPROJ_WARN_PX):
+        return Ka, rva, tva, Ra, rmsa, ceiling_height_m, None
+    warn = (f"height/ceiling points look inconsistent (fit {rmsa:.0f}px) — used the floor "
+            f"only; re-check the ceiling corners or the wall height")
+    return Kf, rvf, tvf, Rf, rmsf, ceiling_height_m, warn
 
 
 def calibrate(

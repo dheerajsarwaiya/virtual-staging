@@ -7,6 +7,11 @@ Categories: `feat` `fix` `refactor` `docs` `test` `chore`.
 
 ## [Unreleased]
 
+- `fix`: bad ceiling/height clicks no longer wreck the whole calibration (reported: floor
+  outline came out small/shifted with ~80px reproj). Fit the floor from its 4 coplanar
+  corners first (an exact homography), use the ceiling only when it's consistent, else keep
+  the exact floor fit and warn — so the floor outline always matches the placed box
+  (`backend/calibration.py` `_solve_scene`).
 - `feat`: measure part of an edge (e.g. a door) → compute the whole edge. Single-view
   metrology: drag two pins onto a known sub-segment, enter its length, and the full edge
   length is recovered via the edge's vanishing point (cross-ratio), correcting for
