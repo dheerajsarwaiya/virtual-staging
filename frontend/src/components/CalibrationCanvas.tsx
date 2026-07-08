@@ -1,8 +1,8 @@
-import { useRef, useState } from 'react';
-import { calibrate } from '../lib/api';
+import { useEffect, useRef, useState } from 'react';
+import { calibrate, type CalibrateRequest } from '../lib/api';
 import type { SceneCalibration } from '../lib/calibration';
 import { formatFeetInches, parseFeetInches } from '../lib/units';
-import { edgeLengthFromSubsegment, lineIntersect } from '../lib/perspective';
+import { edgeLengthFromSubsegment, lineIntersect, paddedToRaw, projectPadded } from '../lib/perspective';
 
 interface Props {
   onCalibrated: (cal: SceneCalibration, imageUrl: string, imageFile: File) => void;
@@ -150,20 +150,51 @@ export function CalibrationCanvas({ onCalibrated }: Props) {
   for (const e of EDGES) if (measured[e.id] != null) dims[e.dim] = measured[e.id];
   const ready = !!file && !!nat && dims.w != null && dims.l != null && dims.h != null;
 
+  function buildRequest(): CalibrateRequest | null {
+    if (!ready || !file) return null;
+    return {
+      image: file,
+      floorCornersPx: floor,
+      floorDimsM: { w: dims.w!, l: dims.l! },
+      wallTops: {
+        height_m: dims.h!,
+        tops: ceil.map((c, i) => [i, c[0], c[1]] as [number, number, number]),
+      },
+    };
+  }
+
+  // Live fit check: whenever the box/measurements change, re-calibrate (debounced) and
+  // overlay the RECOVERED floor on the photo. If the cyan outline matches your orange box
+  // and the fit is green, the calibration is good; if it falls short (usually the depth),
+  // fix that dimension before continuing.
+  const [fit, setFit] = useState<{ reproj: number; outline: Pt[]; warning?: string } | null>(null);
+  const fitTimer = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    const req = buildRequest();
+    if (!req || !nat) { setFit(null); return; }
+    clearTimeout(fitTimer.current);
+    let cancelled = false;
+    fitTimer.current = window.setTimeout(async () => {
+      try {
+        const cal = await calibrate(req);
+        if (cancelled) return;
+        const cb = cal.frame.crop_box;
+        const outline = cal.floor_polygon.map(([x, z]) =>
+          paddedToRaw(projectPadded(cal.K, cal.R, cal.t, [x, 0, z]), cb, nat[0], nat[1]));
+        setFit({ reproj: cal.reproj_error_px, outline, warning: cal.warning });
+      } catch { if (!cancelled) setFit(null); }
+    }, 500);
+    return () => { cancelled = true; clearTimeout(fitTimer.current); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [JSON.stringify(floor), JSON.stringify(ceil), JSON.stringify(measured), file, nat?.[0]]);
+
   async function onCalibrate() {
-    if (!ready || !file) return;
+    const req = buildRequest();
+    if (!req || !file) return;
     setBusy(true);
     setError('');
     try {
-      const cal = await calibrate({
-        image: file,
-        floorCornersPx: floor,
-        floorDimsM: { w: dims.w!, l: dims.l! },
-        wallTops: {
-          height_m: dims.h!,
-          tops: ceil.map((c, i) => [i, c[0], c[1]] as [number, number, number]),
-        },
-      });
+      const cal = await calibrate(req);
       onCalibrated(cal, imageUrl, file);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -234,6 +265,16 @@ export function CalibrationCanvas({ onCalibrated }: Props) {
           </div>
         )}
 
+        {fit && (() => {
+          const good = fit.reproj <= 5 && !fit.warning;
+          return (
+            <p className={`fit ${good ? 'good' : 'bad'}`}>
+              fit {good ? '✓' : '⚠'} reproj {fit.reproj.toFixed(1)} px
+              {fit.reproj > 5 && !fit.warning && <> — the dashed floor is the recovered fit; adjust the dimension that makes it match (usually Depth)</>}
+              {fit.warning && <><br />{fit.warning}</>}
+            </p>
+          );
+        })()}
         <div className="actions">
           <button disabled={!ready || busy} onClick={onCalibrate}>
             {busy ? 'Calibrating…' : 'Calibrate →'}
@@ -247,6 +288,10 @@ export function CalibrationCanvas({ onCalibrated }: Props) {
           <img ref={imgRef} src={imageUrl} alt="room" onLoad={onImgLoad} draggable={false} />
           {nat && floor.length === 4 && ceil.length === 4 && (
             <svg className="box-svg" viewBox={`0 0 ${nat[0]} ${nat[1]}`} preserveAspectRatio="none">
+              {fit && (
+                <polygon points={fit.outline.map((p) => `${p[0]},${p[1]}`).join(' ')}
+                  className={`recovered-floor ${fit.reproj <= 5 && !fit.warning ? 'good' : 'bad'}`} />
+              )}
               {EDGES.map((e) => {
                 const ends = edgeEnds(e);
                 if (!ends) return null;

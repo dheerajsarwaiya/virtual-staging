@@ -21,6 +21,24 @@ export function lineIntersect(p1: Pt, p2: Pt, p3: Pt, p4: Pt): Pt | null {
   return [(a * (x3 - x4) - (x1 - x2) * b) / den, (a * (y3 - y4) - (y1 - y2) * b) / den];
 }
 
+// Project a world point [x,y,z] to padded-frame pixels via K (3x3), R (3x3, world→camera),
+// t (3). Then padded→raw using the resize_and_pad crop box, for overlaying on the photo.
+export function projectPadded(
+  K: number[][], R: number[][], t: number[], X: [number, number, number],
+): Pt {
+  const cx = R[0][0] * X[0] + R[0][1] * X[1] + R[0][2] * X[2] + t[0];
+  const cy = R[1][0] * X[0] + R[1][1] * X[1] + R[1][2] * X[2] + t[1];
+  const cz = R[2][0] * X[0] + R[2][1] * X[1] + R[2][2] * X[2] + t[2];
+  return [(K[0][0] * cx) / cz + K[0][2], (K[1][1] * cy) / cz + K[1][2]];
+}
+
+export function paddedToRaw(
+  p: Pt, cropBox: [number, number, number, number], nw: number, nh: number,
+): Pt {
+  const [x1, y1, x2, y2] = cropBox;
+  return [((p[0] - x1) * nw) / (x2 - x1), ((p[1] - y1) * nh) / (y2 - y1)];
+}
+
 // Full length of edge A→B given a sub-segment (fracA..fracB along A→B, in image space) of
 // known real length `subLen`, and the edge's vanishing point V (null = no foreshortening).
 export function edgeLengthFromSubsegment(

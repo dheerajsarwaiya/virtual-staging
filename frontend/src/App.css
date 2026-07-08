@@ -112,6 +112,12 @@ button.danger { background: #c92a2a; }
 .box-node.ceil { background: #3a7de0; }
 
 .box-svg .door-seg { stroke: #ffd43b; stroke-width: 6; vector-effect: non-scaling-stroke; pointer-events: none; }
+.box-svg .recovered-floor { fill: none; vector-effect: non-scaling-stroke; stroke-width: 2.5; stroke-dasharray: 8 5; pointer-events: none; }
+.box-svg .recovered-floor.good { stroke: #22d3aa; }
+.box-svg .recovered-floor.bad { stroke: #ff5470; }
+.fit { font-size: 12px; margin: 8px 0 0; }
+.fit.good { color: #22d3aa; }
+.fit.bad { color: #ff8a5c; }
 .sub-pin {
   position: absolute; transform: translate(-50%, -50%);
   width: 16px; height: 16px; border-radius: 50%;

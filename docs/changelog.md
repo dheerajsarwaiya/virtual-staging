@@ -7,6 +7,11 @@ Categories: `feat` `fix` `refactor` `docs` `test` `chore`.
 
 ## [Unreleased]
 
+- `feat`: live fit feedback in the box editor — as you drag nodes / measure edges, it
+  re-calibrates (debounced) and shows the reprojection error (green ✓ / amber ⚠), the
+  recovered floor overlaid on the photo, and any inconsistency warning, so you can fix a
+  wrong dimension (usually Depth) before continuing rather than discovering it in staging
+  (`frontend/src/components/CalibrationCanvas.tsx`, `frontend/src/lib/perspective.ts`).
 - `fix`: bad ceiling/height clicks no longer wreck the whole calibration (reported: floor
   outline came out small/shifted with ~80px reproj). Fit the floor from its 4 coplanar
   corners first (an exact homography), use the ceiling only when it's consistent, else keep
