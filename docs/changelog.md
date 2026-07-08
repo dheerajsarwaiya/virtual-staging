@@ -7,6 +7,12 @@ Categories: `feat` `fix` `refactor` `docs` `test` `chore`.
 
 ## [Unreleased]
 
+- `feat`: wall-boundary feedback + snapping — a placed object that crosses the back/side
+  walls glows red with a red footprint rectangle and a "crossing a wall" warning; Left/Back/
+  Right buttons snap it flush against a wall (`frontend/src/components/StagingScene.tsx`).
+- `feat`: straight-walls lock in the box editor — ceiling nodes track their floor node's X so
+  vertical edges stay vertical; you only drag the ceiling node's height (toggleable)
+  (`frontend/src/components/CalibrationCanvas.tsx`).
 - `feat`: interactive box calibration UX — a default cuboid overlays the photo on load;
   drag its 8 nodes onto the room corners, click any edge and type its real length
   (one Width/Depth/Height needed). Replaced the shape/height-reference option menus

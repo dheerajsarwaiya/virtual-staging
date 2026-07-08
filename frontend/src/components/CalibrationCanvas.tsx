@@ -39,6 +39,7 @@ export function CalibrationCanvas({ onCalibrated }: Props) {
   const [floor, setFloor] = useState<Pt[]>([]);
   const [ceil, setCeil] = useState<Pt[]>([]);
   const [measured, setMeasured] = useState<Record<string, number>>({}); // edgeId -> meters
+  const [lockVert, setLockVert] = useState(true); // ceiling node shares floor node's X (straight walls)
   const [selEdge, setSelEdge] = useState<string | null>(null);
   const [lenInput, setLenInput] = useState('');
   const [busy, setBusy] = useState(false);
@@ -70,8 +71,21 @@ export function CalibrationCanvas({ onCalibrated }: Props) {
   }
 
   function moveNode(group: 'floor' | 'ceil', idx: number, p: Pt) {
-    const set = group === 'floor' ? setFloor : setCeil;
-    set((prev) => prev.map((n, i) => (i === idx ? p : n)));
+    if (group === 'floor') {
+      setFloor((prev) => prev.map((n, i) => (i === idx ? p : n)));
+      // Straight walls: the ceiling corner tracks the floor corner's X.
+      if (lockVert) setCeil((prev) => prev.map((n, i) => (i === idx ? [p[0], n[1]] : n)));
+    } else {
+      setCeil((prev) => prev.map((n, i) => {
+        if (i !== idx) return n;
+        return lockVert ? [floor[idx][0], p[1]] : p; // locked: only height (Y) is free
+      }));
+    }
+  }
+
+  function toggleLock(v: boolean) {
+    setLockVert(v);
+    if (v) setCeil((prev) => prev.map((n, i) => [floor[i][0], n[1]])); // snap X onto floor nodes
   }
 
   function edgeEnds(e: Edge): [Pt, Pt] | null {
@@ -129,6 +143,10 @@ export function CalibrationCanvas({ onCalibrated }: Props) {
           Then click an <b>edge</b> and enter its real length. You need one Width, one Depth,
           and one Height.
         </p>
+        <label className="toggle">
+          <input type="checkbox" checked={lockVert} onChange={(e) => toggleLock(e.target.checked)} />
+          Straight walls (ceiling dots stay above floor dots)
+        </label>
 
         <h3>Measurements</h3>
         <div className="dim-status">
