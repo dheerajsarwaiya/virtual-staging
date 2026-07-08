@@ -43,6 +43,8 @@ export function CalibrationCanvas({ onCalibrated }: Props) {
   const [s34, setS34] = useState("12'");
   const [s41, setS41] = useState("14'");
   const [diag, setDiag] = useState("18' 5\"");
+  const [quadConstraint, setQuadConstraint] = useState<'diagonal' | 'right'>('right');
+  const [rightCorner, setRightCorner] = useState(0); // 0-based corner known to be 90°
   // Height reference
   const [refMode, setRefMode] = useState<RefMode>('corners');
   const [refHeight, setRefHeight] = useState("1'");
@@ -110,10 +112,10 @@ export function CalibrationCanvas({ onCalibrated }: Props) {
       if (shape === 'rect') {
         req.floorDimsM = { w: parseFeetInches(widthS), l: parseFeetInches(lengthS) };
       } else {
-        req.floorQuadM = {
-          sides: [parseFeetInches(s12), parseFeetInches(s23), parseFeetInches(s34), parseFeetInches(s41)],
-          diagonal: parseFeetInches(diag),
-        };
+        const sides = [parseFeetInches(s12), parseFeetInches(s23), parseFeetInches(s34), parseFeetInches(s41)] as [number, number, number, number];
+        req.floorQuadM = quadConstraint === 'right'
+          ? { sides, right_angle_corner: rightCorner }
+          : { sides, diagonal: parseFeetInches(diag) };
       }
       if (refMode !== 'none' && refClicks.length === refWanted) {
         req.wallTops = {
@@ -130,9 +132,10 @@ export function CalibrationCanvas({ onCalibrated }: Props) {
     }
   }
 
+  const sidesOk = [s12, s23, s34, s41].every((s) => parseFeetInches(s) > 0);
   const lengthsOk = shape === 'rect'
     ? parseFeetInches(widthS) > 0 && parseFeetInches(lengthS) > 0
-    : [s12, s23, s34, s41, diag].every((s) => parseFeetInches(s) > 0);
+    : sidesOk && (quadConstraint === 'right' || parseFeetInches(diag) > 0);
   const refOk = refMode === 'none'
     || (parseFeetInches(refHeight) > 0 && refClicks.length === refWanted);
   const ready = !!file && clicks.length === 4 && lengthsOk && refOk;
@@ -168,8 +171,25 @@ export function CalibrationCanvas({ onCalibrated }: Props) {
             <LengthField label="Side 2→3" value={s23} onChange={setS23} />
             <LengthField label="Side 3→4" value={s34} onChange={setS34} />
             <LengthField label="Side 4→1" value={s41} onChange={setS41} />
-            <LengthField label="Diagonal 1→3" value={diag} onChange={setDiag} />
-            <p className="hint tiny">A diagonal is needed — 4 sides alone don't fix the shape.</p>
+            <p className="hint tiny">4 sides alone don't fix the shape — add one more constraint:</p>
+            <div className="seg vert">
+              <button className={quadConstraint === 'right' ? 'on' : 'off'} onClick={() => setQuadConstraint('right')}>A 90° corner</button>
+              <button className={quadConstraint === 'diagonal' ? 'on' : 'off'} onClick={() => setQuadConstraint('diagonal')}>Diagonal</button>
+            </div>
+            {quadConstraint === 'right' ? (
+              <label className="len">
+                <span>Square corner</span>
+                <select value={rightCorner} onChange={(e) => setRightCorner(Number(e.target.value))}>
+                  <option value={0}>Corner 1</option>
+                  <option value={1}>Corner 2</option>
+                  <option value={2}>Corner 3</option>
+                  <option value={3}>Corner 4</option>
+                </select>
+                <em>90°</em>
+              </label>
+            ) : (
+              <LengthField label="Diagonal 1→3" value={diag} onChange={setDiag} />
+            )}
           </div>
         )}
 

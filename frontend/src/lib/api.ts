@@ -7,7 +7,12 @@ export interface CalibrateRequest {
   floorCornersPx: [number, number][]; // RAW image pixels, 4 corners tracing the floor
   // Supply exactly one floor-shape spec:
   floorDimsM?: { w: number; l: number }; // rectangle (meters)
-  floorQuadM?: { sides: [number, number, number, number]; diagonal: number }; // measured quad (meters)
+  // measured quad: 4 sides (meters) + EITHER a diagonal (meters) OR a 0-based right-angle corner
+  floorQuadM?: {
+    sides: [number, number, number, number];
+    diagonal?: number;
+    right_angle_corner?: number;
+  };
   // Optional wall-top clicks (e.g. the far wall) to harden the camera tilt:
   wallTops?: { height_m: number; tops: [number, number, number][] }; // [cornerIndex, x, y] raw px
 }

@@ -112,46 +112,88 @@ def _circle_intersect(c0, r0, c1, r1):
     return (mid + h * perp, mid - h * perp)
 
 
-def _quad_object_points(sides, diagonal) -> np.ndarray:
-    """Reconstruct a floor quadrilateral (Y=0) from 4 side lengths + 1 diagonal.
+def _canonicalize_quad(pts2d) -> np.ndarray:
+    """Rigidly place a 2D quad so P0=origin and P1 on +X, return objp (x,0,z), Y=0.
 
-    ``sides`` = [s01, s12, s23, s30] in click order (corner1->2, 2->3, 3->4, 4->1);
-    ``diagonal`` = distance corner1<->corner3 (P0<->P2). Five lengths fully pin a
-    quad's metric shape (4 sides alone leave it free to flex — hence the diagonal).
-
-    Places P0 at the origin and P1 along +X, then trilaterates P2 and P3 so the
-    polygon traces the same winding as the rectangle path (P1, P3 on opposite sides
-    of the P0-P2 diagonal => a simple, non-self-intersecting quad).
+    Winding (which side the interior falls on) is NOT forced here — a quad and its
+    mirror share the same side/diagonal/angle measurements, so the image clicks are
+    what disambiguate. calibrate() resolves that by trying the mirror and keeping the
+    lower-reprojection orientation.
     """
-    s01, s12, s23, s30 = (float(s) for s in sides)
+    p = [np.asarray(x, dtype=np.float64).copy() for x in pts2d]
+    o = p[0].copy()
+    p = [x - o for x in p]
+    ang = -np.arctan2(p[1][1], p[1][0])
+    c, s = np.cos(ang), np.sin(ang)
+    Rm = np.array([[c, -s], [s, c]])
+    p = [Rm @ x for x in p]
+    return np.array([[x[0], 0.0, x[1]] for x in p], dtype=np.float64)
+
+
+def _quad_from_diagonal(sides, diagonal) -> np.ndarray:
+    """4 side lengths + the corner1<->corner3 diagonal (5 lengths pin the shape)."""
+    s01, s12, s23, s30 = (float(x) for x in sides)
     d02 = float(diagonal)
     if min(s01, s12, s23, s30, d02) <= 0:
         raise ValueError("all lengths must be positive")
 
     P0 = np.array([0.0, 0.0])
     P1 = np.array([s01, 0.0])
-    # P2: on circle(P0, diagonal) and circle(P1, s12); pick the +Z solution.
     for cand in _circle_intersect(P0, d02, P1, s12):
         if cand[1] > 0:
             P2 = cand
             break
     else:
         raise ValueError("could not place corner 3 above the baseline; check lengths")
-    # P3: on circle(P0, s30) and circle(P2, s23); pick the side of the P0-P2 diagonal
-    # opposite P1 so the quad stays simple.
-    cross_p1 = P2[0] * P1[1] - P2[1] * P1[0]  # sign of P1 vs line P0->P2
+    cross_p1 = P2[0] * P1[1] - P2[1] * P1[0]
     P3 = None
     for cand in _circle_intersect(P0, s30, P2, s23):
-        cross_c = P2[0] * cand[1] - P2[1] * cand[0]
-        if cross_c * cross_p1 < 0:  # opposite side of the diagonal
+        if (P2[0] * cand[1] - P2[1] * cand[0]) * cross_p1 < 0:  # opposite the diagonal
             P3 = cand
             break
     if P3 is None:
         raise ValueError("could not close the quadrilateral; check side/diagonal lengths")
+    return _canonicalize_quad([P0, P1, P2, P3])
 
-    pts2d = np.array([P0, P1, P2, P3])
-    objp = np.column_stack([pts2d[:, 0], np.zeros(4), pts2d[:, 1]]).astype(np.float64)
-    return objp
+
+def _quad_from_right_angle(sides, corner) -> np.ndarray:
+    """4 side lengths + which corner is a right angle (a diagonal-free alternative).
+
+    ``corner`` is a 0-based index; the two floor edges meeting there are perpendicular.
+    Anchor that corner at the origin with its two edges along +X and +Z, then
+    trilaterate the opposite corner. Works for any of the four corners.
+    """
+    s = [float(x) for x in sides]
+    if min(s) <= 0:
+        raise ValueError("all side lengths must be positive")
+    k = int(corner) % 4
+    a = s[k]                 # edge corner k -> k+1
+    b = s[(k - 1) % 4]       # edge corner k-1 -> k
+    Qk = np.array([0.0, 0.0])
+    Qk1 = np.array([a, 0.0])          # corner k+1 along +X
+    Qkm = np.array([0.0, b])          # corner k-1 along +Z (perpendicular => 90° at k)
+    # corner k+2: distance s[k+1] from Qk1 and s[k+2] from Qkm.
+    d = Qkm - Qk1
+    def side_of(p):
+        return np.sign((p[0] - Qk1[0]) * d[1] - (p[1] - Qk1[1]) * d[0])
+    Qk2 = None
+    for cand in _circle_intersect(Qk1, s[(k + 1) % 4], Qkm, s[(k + 2) % 4]):
+        if side_of(cand) != side_of(Qk):  # opposite the k+1<->k-1 diagonal => simple quad
+            Qk2 = cand
+            break
+    if Qk2 is None:
+        raise ValueError("could not close the quad; check the sides and the 90° corner")
+    corners = {k: Qk, (k + 1) % 4: Qk1, (k + 2) % 4: Qk2, (k - 1) % 4: Qkm}
+    return _canonicalize_quad([corners[i] for i in range(4)])
+
+
+def _quad_object_points(sides, diagonal=None, right_angle_corner=None) -> np.ndarray:
+    """Floor quad from 4 sides + EITHER a diagonal OR a known right-angle corner."""
+    if right_angle_corner is not None:
+        return _quad_from_right_angle(sides, right_angle_corner)
+    if diagonal is not None:
+        return _quad_from_diagonal(sides, diagonal)
+    raise ValueError("floor_quad_m needs a diagonal or a right_angle_corner")
 
 
 def _reproj_rms(objp: np.ndarray, imgp: np.ndarray, rvec, tvec, K) -> float:
@@ -306,7 +348,11 @@ def calibrate(
         raise ValueError(f"floor_corners_px must be exactly 4 (x,y) points, got {corners.shape}")
 
     if floor_quad_m is not None:
-        objp = _quad_object_points(floor_quad_m["sides"], floor_quad_m["diagonal"])
+        objp = _quad_object_points(
+            floor_quad_m["sides"],
+            diagonal=floor_quad_m.get("diagonal"),
+            right_angle_corner=floor_quad_m.get("right_angle_corner"),
+        )
     elif floor_dims_m is not None:
         width_m = float(floor_dims_m["w"])
         length_m = float(floor_dims_m["l"])
@@ -326,6 +372,25 @@ def calibrate(
         crop_box = (0, 0, W, H)
 
     imgp = corners.reshape(-1, 1, 2)  # floor image points
+
+    # Resolve the mirror ambiguity: a quad and its reflection share the same side/
+    # diagonal/angle measurements, so the reconstruction is only known up to a flip
+    # across the near edge. The image clicks decide it — keep whichever orientation
+    # reprojects better. (Rectangles are mirror-symmetric, so this is a no-op there.)
+    if floor_quad_m is not None:
+        seedK = _seed_intrinsics(W, H, exif_focal)
+        objp_mirror = objp.copy(); objp_mirror[:, 2] *= -1.0
+        r_a, r_b = None, None
+        try:
+            rv, tv, _ = _solve_planar(objp, imgp, seedK); r_a = _reproj_rms(objp, imgp, rv, tv, seedK)
+        except Exception:
+            r_a = float("inf")
+        try:
+            rv, tv, _ = _solve_planar(objp_mirror, imgp, seedK); r_b = _reproj_rms(objp_mirror, imgp, rv, tv, seedK)
+        except Exception:
+            r_b = float("inf")
+        if r_b < r_a:
+            objp = objp_mirror
 
     # Recover the focal length (fx=fy) — never trust the seeded guess, since a wrong
     # focal = wrong field of view = wrong VERTICAL scale (close objects blow up to fill

@@ -51,10 +51,11 @@ header h1 { font-size: 16px; margin: 0; font-weight: 600; }
 .mini { color: var(--muted); font-size: 12px; }
 .error { color: #ff6b6b; }
 
-input, .dims input {
+input, .dims input, select {
   background: #0f1115; color: var(--text);
   border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px;
 }
+.len select { width: 100%; }
 .dims { display: flex; gap: 12px; margin: 10px 0; }
 .dims label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
 .dims input { width: 70px; }

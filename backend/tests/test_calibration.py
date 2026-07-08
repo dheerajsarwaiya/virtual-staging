@@ -169,7 +169,46 @@ def test_trapezoid_quad_recovers_where_rectangle_fails():
 
 def test_inconsistent_lengths_raise():
     with pytest.raises(ValueError):
-        _quad_object_points([1.0, 1.0, 1.0, 1.0], 10.0)  # diagonal can't close
+        _quad_object_points([1.0, 1.0, 1.0, 1.0], diagonal=10.0)  # diagonal can't close
+
+
+def test_right_angle_corner_reconstructs_shape():
+    """4 sides + a known 90° corner reconstruct the quad without any diagonal."""
+    # A quad with a right angle at corner 0 (edges P0->P1 and P0->P3 perpendicular).
+    quad = [[0, 0, 0], [3.0, 0, 0], [2.6, 0, 4.0], [0, 0, 4.0]]
+    sides, _ = _sides_and_diagonal(quad)
+    objp = _quad_object_points(sides, right_angle_corner=0)
+    assert np.allclose(objp, np.array(quad, float), atol=1e-6), objp
+    # The two edges at corner 0 are perpendicular.
+    e_a = objp[1] - objp[0]
+    e_b = objp[3] - objp[0]
+    assert abs(float(e_a @ e_b)) < 1e-9
+
+
+def test_right_angle_corner_calibrates_and_diagonal_free():
+    """End-to-end: a non-rectangular floor with one square corner calibrates from
+    4 sides + the right angle alone (no diagonal), even under a yawed camera."""
+    quad = [[0, 0, 0], [3.0, 0, 0], [2.6, 0, 4.0], [0, 0, 4.0]]  # right angle at corner 0
+    sides, _ = _sides_and_diagonal(quad)
+    _, _, _, clicks = _yaw_gt(quad)
+    cal = calibrate(_blank_padded(), [tuple(c) for c in clicks],
+                    floor_quad_m={"sides": sides, "right_angle_corner": 0})
+    assert cal.reproj_error_px < 1.0, cal.reproj_error_px
+    assert np.allclose(cal.floor_polygon, [[0, 0], [3.0, 0], [2.6, 4.0], [0, 4.0]], atol=1e-3)
+
+
+def test_mirror_ambiguity_resolved_by_clicks():
+    """Reversed click winding must still calibrate — the mirror is resolved by the image."""
+    quad = [[0, 0, 0], [3.6, 0, 0], [3.0, 0, 4.2], [0.6, 0, 4.2]]  # asymmetric trapezoid
+    sides, diag = _sides_and_diagonal(quad)
+    # Reflect the world across the near edge -> the mirrored room a user might click.
+    mirror = [[x, 0, -z] for (x, _, z) in quad]
+    R_gt, t_gt = look_at_world_to_camera(np.array([1.8, 1.5, 1.0]), np.array([1.8, 0, -2.0]))
+    K_gt = intrinsics(W, H, FOCAL)
+    clicks = project(np.array(mirror, float), R_gt, t_gt, K_gt)
+    cal = calibrate(_blank_padded(), [tuple(c) for c in clicks],
+                    floor_quad_m={"sides": sides, "diagonal": diag})
+    assert cal.reproj_error_px < 1.0, cal.reproj_error_px
 
 
 def test_far_wall_tops_harden_tilt():
