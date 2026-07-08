@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { calibrate } from '../lib/api';
 import type { SceneCalibration } from '../lib/calibration';
 import { formatFeetInches, parseFeetInches } from '../lib/units';
+import { edgeLengthFromSubsegment, lineIntersect } from '../lib/perspective';
 
 interface Props {
   onCalibrated: (cal: SceneCalibration, imageUrl: string, imageFile: File) => void;
@@ -32,6 +33,13 @@ const EDGES: Edge[] = [
 ];
 const DIM_NAME: Record<Dim, string> = { w: 'Width', l: 'Depth', h: 'Height' };
 
+// Each edge's world-parallel partner — their image lines meet at the edge's vanishing point.
+const PARTNER: Record<string, string> = {
+  f01: 'f23', f23: 'f01', f12: 'f30', f30: 'f12',
+  c01: 'c23', c23: 'c01', c12: 'c30', c30: 'c12',
+  v0: 'v2', v2: 'v0', v1: 'v3', v3: 'v1',
+};
+
 export function CalibrationCanvas({ onCalibrated }: Props) {
   const [file, setFile] = useState<File | null>(null);
   const [imageUrl, setImageUrl] = useState('');
@@ -42,6 +50,9 @@ export function CalibrationCanvas({ onCalibrated }: Props) {
   const [lockVert, setLockVert] = useState(true); // ceiling node shares floor node's X (straight walls)
   const [selEdge, setSelEdge] = useState<string | null>(null);
   const [lenInput, setLenInput] = useState('');
+  const [measMode, setMeasMode] = useState<'whole' | 'part'>('whole');
+  const [subPts, setSubPts] = useState<{ a: number; b: number }>({ a: 0.3, b: 0.7 }); // fractions along edge
+  const [subInput, setSubInput] = useState("3'");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const imgRef = useRef<HTMLImageElement>(null);
@@ -95,6 +106,14 @@ export function CalibrationCanvas({ onCalibrated }: Props) {
     return [floor[e.ai], ceil[e.ai]];
   }
 
+  function selectEdge(id: string) {
+    setSelEdge(id);
+    setMeasMode('whole');
+    setSubPts({ a: 0.3, b: 0.7 });
+    setLenInput(measured[id] != null ? formatFeetInches(measured[id]) : '');
+    setError('');
+  }
+
   function setLength() {
     if (!selEdge) return;
     const m = parseFeetInches(lenInput);
@@ -102,6 +121,28 @@ export function CalibrationCanvas({ onCalibrated }: Props) {
     setMeasured((prev) => ({ ...prev, [selEdge]: m }));
     setSelEdge(null);
     setLenInput('');
+  }
+
+  // Vanishing point of an edge = intersection of its line with its parallel partner's line.
+  function vanishingPoint(e: Edge): Pt | null {
+    const partner = EDGES.find((p) => p.id === PARTNER[e.id]);
+    const ends = edgeEnds(e), pends = partner && edgeEnds(partner);
+    if (!ends || !pends) return null;
+    return lineIntersect(ends[0], ends[1], pends[0], pends[1]);
+  }
+
+  // Measure a known PART of the edge (e.g. a door) → compute the full edge length.
+  function setPartLength() {
+    const e = selEdge ? EDGES.find((x) => x.id === selEdge) : null;
+    if (!e) return;
+    const sub = parseFeetInches(subInput);
+    if (!(sub > 0)) return;
+    const ends = edgeEnds(e);
+    if (!ends) return;
+    const full = edgeLengthFromSubsegment(ends[0], ends[1], vanishingPoint(e), subPts.a, subPts.b, sub);
+    if (!(full > 0) || !isFinite(full)) { setError('Could not compute — spread the two pins apart.'); return; }
+    setMeasured((prev) => ({ ...prev, [e.id]: full }));
+    setSelEdge(null);
   }
 
   // A measured edge fills its dimension slot (opposite edges are equal on a cuboid).
@@ -161,18 +202,35 @@ export function CalibrationCanvas({ onCalibrated }: Props) {
         {sel && (
           <div className="edge-edit">
             <div className="mini">{DIM_NAME[sel.dim]} edge selected:</div>
-            <div className="row">
-              <input autoFocus value={lenInput} placeholder={`e.g. 12' 6"`}
-                onChange={(e) => setLenInput(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && setLength()} />
-              <button onClick={setLength}>Set</button>
-              {measured[sel.id] != null && (
-                <button className="ghost" onClick={() => {
+            <div className="seg">
+              <button className={measMode === 'whole' ? 'on' : 'off'} onClick={() => setMeasMode('whole')}>Whole edge</button>
+              <button className={measMode === 'part' ? 'on' : 'off'} onClick={() => setMeasMode('part')}>Part (e.g. door)</button>
+            </div>
+            {measMode === 'whole' ? (
+              <div className="row">
+                <input autoFocus value={lenInput} placeholder={`e.g. 12' 6"`}
+                  onChange={(e) => setLenInput(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && setLength()} />
+                <button onClick={setLength}>Set</button>
+              </div>
+            ) : (
+              <>
+                <p className="hint tiny">Drag the two yellow pins onto a known part of this edge (e.g. a door), then enter its real length — we compute the rest.</p>
+                <div className="row">
+                  <input autoFocus value={subInput} placeholder={`e.g. 3'`}
+                    onChange={(e) => setSubInput(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && setPartLength()} />
+                  <button onClick={setPartLength}>Set</button>
+                </div>
+              </>
+            )}
+            {measured[sel.id] != null && (
+              <div className="mini">this edge = <b>{formatFeetInches(measured[sel.id])}</b>
+                {' '}<button className="ghost" onClick={() => {
                   setMeasured((p) => { const n = { ...p }; delete n[sel.id]; return n; });
                   setSelEdge(null);
-                }}>Clear</button>
-              )}
-            </div>
+                }}>Clear</button></div>
+            )}
           </div>
         )}
 
@@ -199,10 +257,7 @@ export function CalibrationCanvas({ onCalibrated }: Props) {
                   selEdge === e.id ? 'sel' : '',
                 ].join(' ');
                 return (
-                  <g key={e.id} data-edge={e.id} onClick={() => {
-                    setSelEdge(e.id);
-                    setLenInput(measured[e.id] != null ? formatFeetInches(measured[e.id]) : '');
-                  }}>
+                  <g key={e.id} data-edge={e.id} onClick={() => selectEdge(e.id)}>
                     <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} className="edge-hit" />
                     <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} className={cls} />
                     {measured[e.id] != null && (
@@ -213,8 +268,39 @@ export function CalibrationCanvas({ onCalibrated }: Props) {
                   </g>
                 );
               })}
+              {sel && measMode === 'part' && (() => {
+                const ends = edgeEnds(sel);
+                if (!ends) return null;
+                const [A, B] = ends;
+                const at = (f: number): Pt => [A[0] + f * (B[0] - A[0]), A[1] + f * (B[1] - A[1])];
+                const p1 = at(subPts.a), p2 = at(subPts.b);
+                return <line x1={p1[0]} y1={p1[1]} x2={p2[0]} y2={p2[1]} className="door-seg" />;
+              })()}
             </svg>
           )}
+          {sel && measMode === 'part' && nat && (() => {
+            const ends = edgeEnds(sel);
+            if (!ends) return null;
+            const [A, B] = ends;
+            const AB: Pt = [B[0] - A[0], B[1] - A[1]];
+            const len2 = AB[0] * AB[0] + AB[1] * AB[1];
+            const projFrac = (cx: number, cy: number) => {
+              const p = toNat(cx, cy);
+              const f = ((p[0] - A[0]) * AB[0] + (p[1] - A[1]) * AB[1]) / len2;
+              return Math.max(0, Math.min(1, f));
+            };
+            return (['a', 'b'] as const).map((key) => {
+              const f = subPts[key];
+              const x = A[0] + f * AB[0], y = A[1] + f * AB[1];
+              return (
+                <div key={key} className="sub-pin"
+                  style={{ left: `${(x / nat[0]) * 100}%`, top: `${(y / nat[1]) * 100}%` }}
+                  onPointerDown={(e) => { e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId); }}
+                  onPointerMove={(e) => { if (e.buttons === 1) setSubPts((p) => ({ ...p, [key]: projFrac(e.clientX, e.clientY) })); }}
+                />
+              );
+            });
+          })()}
           {nat && (['floor', 'ceil'] as const).flatMap((group) =>
             (group === 'floor' ? floor : ceil).map((n, i) => (
               <div

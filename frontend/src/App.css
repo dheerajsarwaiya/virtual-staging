@@ -111,6 +111,15 @@ button.danger { background: #c92a2a; }
 .box-node.floor { background: var(--accent); }
 .box-node.ceil { background: #3a7de0; }
 
+.box-svg .door-seg { stroke: #ffd43b; stroke-width: 6; vector-effect: non-scaling-stroke; pointer-events: none; }
+.sub-pin {
+  position: absolute; transform: translate(-50%, -50%);
+  width: 16px; height: 16px; border-radius: 50%;
+  background: #ffd43b; border: 2px solid #1d2027; cursor: grab; touch-action: none;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4);
+}
+.sub-pin:active { cursor: grabbing; }
+
 .dim-status { display: flex; gap: 8px; }
 .dim { flex: 1; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; display: flex; flex-direction: column; gap: 2px; }
 .dim span { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }

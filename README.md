@@ -1,3 +1,11 @@
+How to run: 
+- % source backend/.venv/bin/activate
+- % uvicorn backend.server:app --port 8017
+
+Front end 
+- bun run dev
+
+
 # Virtual Staging
 
 This project leverages a powerful pipeline of generative AI models to perform virtual staging on empty room images. The primary goal is to create high-quality, photorealistic staged interior designs while meticulously preserving the original room's structural integrity and 3D geometry.

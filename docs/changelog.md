@@ -7,6 +7,11 @@ Categories: `feat` `fix` `refactor` `docs` `test` `chore`.
 
 ## [Unreleased]
 
+- `feat`: measure part of an edge (e.g. a door) → compute the whole edge. Single-view
+  metrology: drag two pins onto a known sub-segment, enter its length, and the full edge
+  length is recovered via the edge's vanishing point (cross-ratio), correcting for
+  perspective foreshortening (`frontend/src/lib/perspective.ts`,
+  `frontend/src/components/CalibrationCanvas.tsx`).
 - `feat`: wall-boundary feedback + snapping — a placed object that crosses the back/side
   walls glows red with a red footprint rectangle and a "crossing a wall" warning; Left/Back/
   Right buttons snap it flush against a wall (`frontend/src/components/StagingScene.tsx`).
