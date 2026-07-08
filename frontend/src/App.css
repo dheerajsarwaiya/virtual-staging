@@ -90,6 +90,36 @@ button.danger { background: #c92a2a; }
 .len em { font-style: normal; color: var(--text); font-variant-numeric: tabular-nums; min-width: 52px; text-align: right; }
 .hint.tiny { font-size: 11px; margin: 2px 0 0; }
 
+/* interactive cuboid editor */
+.box-svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.box-svg .edge { fill: none; vector-effect: non-scaling-stroke; pointer-events: none; }
+.box-svg .edge.floor { stroke: var(--accent); stroke-width: 3; }
+.box-svg .edge.ceil { stroke: #3a7de0; stroke-width: 3; stroke-dasharray: 6 5; }
+.box-svg .edge.vert { stroke: #3a7de0; stroke-width: 2.5; }
+.box-svg .edge.measured { stroke: #37b24d; stroke-dasharray: none; }
+.box-svg .edge.sel { stroke: #ffd43b; stroke-width: 4; stroke-dasharray: none; }
+.box-svg .edge-hit { stroke: transparent; stroke-width: 22; vector-effect: non-scaling-stroke; cursor: pointer; }
+.box-svg .edge-label { fill: #fff; font-size: 22px; font-weight: 700; paint-order: stroke; stroke: #000; stroke-width: 4px; text-anchor: middle; dominant-baseline: middle; pointer-events: none; }
+.box-node {
+  position: absolute; transform: translate(-50%, -50%);
+  width: 24px; height: 24px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 700; color: #fff; cursor: grab; touch-action: none;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.7); user-select: none;
+}
+.box-node:active { cursor: grabbing; }
+.box-node.floor { background: var(--accent); }
+.box-node.ceil { background: #3a7de0; }
+
+.dim-status { display: flex; gap: 8px; }
+.dim { flex: 1; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; display: flex; flex-direction: column; gap: 2px; }
+.dim span { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+.dim b { font-variant-numeric: tabular-nums; }
+.dim.on { border-color: #37b24d; }
+.edge-edit { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 10px; }
+.edge-edit .row { display: flex; gap: 6px; align-items: center; margin-top: 4px; }
+.edge-edit input { flex: 1; }
+
 .image-wrap { position: relative; display: inline-block; line-height: 0; width: fit-content; justify-self: start; }
 .marker.vert { background: #3a7de0; font-size: 11px; }
 
