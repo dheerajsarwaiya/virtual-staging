@@ -7,6 +7,13 @@ Categories: `feat` `fix` `refactor` `docs` `test` `chore`.
 
 ## [Unreleased]
 
+- `feat`: the cuboid is a metric REFERENCE, not the room boundary — the real room can be
+  bigger. The floor grid now extends ~6 ft beyond the reference box across the surrounding
+  floor, furniture places anywhere on it, and the wall-crossing warning + wall-snap buttons
+  were removed (the true walls aren't marked). The red box is shown as the measured
+  reference (`frontend/src/components/StagingScene.tsx`).
+- `fix`: floor must match the clicked box — prefer the exact floor fit when the 8-point
+  solve would pull the floor off the clicked corners (`backend/calibration.py`).
 - `feat`: live fit feedback in the box editor — as you drag nodes / measure edges, it
   re-calibrates (debounced) and shows the reprojection error (green ✓ / amber ⚠), the
   recovered floor overlaid on the photo, and any inconsistency warning, so you can fix a

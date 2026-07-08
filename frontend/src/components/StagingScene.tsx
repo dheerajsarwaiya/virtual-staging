@@ -15,22 +15,6 @@ interface Props {
 let nextId = 1;
 const FT = 0.3048;
 
-// Axis-aligned half-extents of a (possibly rotated) box footprint, in world XZ.
-function halfExtents(o: PlacedObject) {
-  const c = Math.abs(Math.cos(o.rotationY)), s = Math.abs(Math.sin(o.rotationY));
-  return { hx: (o.dims_m.w / 2) * c + (o.dims_m.d / 2) * s, hz: (o.dims_m.w / 2) * s + (o.dims_m.d / 2) * c };
-}
-
-// The 4 footprint corners (world XZ) of a rotated box, at floor height.
-function footprintRing(o: PlacedObject): [number, number, number][] {
-  const { w, d } = o.dims_m;
-  const [cx, , cz] = o.position;
-  const c = Math.cos(o.rotationY), s = Math.sin(o.rotationY);
-  const hw = w / 2, hd = d / 2;
-  const local: [number, number][] = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd], [-hw, -hd]];
-  return local.map(([lx, lz]) => [cx + lx * c + lz * s, 0.02, cz - lx * s + lz * c]);
-}
-
 // Presets stand in for real products (M3 swaps these for catalog GLBs). Metric dims;
 // labels render in feet-and-inches.
 const PRESETS: { name: string; dims_m: PlacedObject['dims_m']; color: string }[] = [
@@ -58,13 +42,12 @@ function FloorPlane({ onMove }: { onMove: (x: number, z: number) => void }) {
   );
 }
 
-function Box({ obj, selected, onSelect, onGrab, dragging, crossing }: {
-  obj: PlacedObject; selected: boolean; onSelect: () => void; onGrab: () => void;
-  dragging: boolean; crossing: boolean;
+function Box({ obj, selected, onSelect, onGrab, dragging }: {
+  obj: PlacedObject; selected: boolean; onSelect: () => void; onGrab: () => void; dragging: boolean;
 }) {
   const { w, d, h } = obj.dims_m;
-  const emissive = crossing ? '#ff1a1a' : selected ? '#ffffff' : '#000000';
-  const emissiveIntensity = crossing ? 0.5 : selected ? 0.15 : 0;
+  const emissive = selected ? '#ffffff' : '#000000';
+  const emissiveIntensity = selected ? 0.15 : 0;
   return (
     <mesh
       position={[obj.position[0], h / 2, obj.position[2]]}
@@ -79,33 +62,27 @@ function Box({ obj, selected, onSelect, onGrab, dragging, crossing }: {
   );
 }
 
-// Floor outline (from floor_polygon) + a ~1 ft grid that STICKS to the four corners.
-// A bilinear map over the corners keeps the grid glued to the real edges for any quad
-// shape, so lines never spill onto the walls or appear to float above the floor.
+// The measured cuboid is a metric REFERENCE; the room is bigger. So draw the reference
+// box outline (red) plus a 1 ft grid that EXTENDS beyond it across the surrounding floor,
+// so furniture can be placed anywhere — not just inside the box.
+const GRID_MARGIN_M = 1.83; // ~6 ft of grid beyond the reference box in every direction
 function FloorGuides({ polygon }: { polygon: [number, number][] }) {
   const { outline, grid } = useMemo(() => {
-    const P = polygon; // 4 corners [x,z] in order P0,P1,P2,P3
-    const Y = 0.005;   // hair above the floor to avoid z-fighting
-    const lerp = (a: [number, number], b: [number, number], t: number): [number, number] =>
-      [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-    const Q = (u: number, v: number): [number, number, number] => {
-      const a = lerp(P[0], P[1], u); // bottom edge P0->P1
-      const b = lerp(P[3], P[2], u); // top edge P3->P2
-      const p = lerp(a, b, v);
-      return [p[0], Y, p[1]];
-    };
-    const dist = (a: [number, number], b: [number, number]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-    const nu = Math.max(1, Math.round((dist(P[0], P[1]) + dist(P[3], P[2])) / 2 / FT));
-    const nv = Math.max(1, Math.round((dist(P[0], P[3]) + dist(P[1], P[2])) / 2 / FT));
+    const Y = 0.005;
+    const xs = polygon.map((p) => p[0]), zs = polygon.map((p) => p[1]);
+    const minX = Math.min(...xs), maxX = Math.max(...xs);
+    const minZ = Math.min(...zs), maxZ = Math.max(...zs);
+    const x0 = Math.floor((minX - GRID_MARGIN_M) / FT) * FT, x1 = maxX + GRID_MARGIN_M;
+    const z0 = Math.floor((minZ - GRID_MARGIN_M) / FT) * FT, z1 = maxZ + GRID_MARGIN_M;
     const g: [number, number, number][][] = [];
-    for (let i = 0; i <= nu; i++) g.push([Q(i / nu, 0), Q(i / nu, 1)]);
-    for (let j = 0; j <= nv; j++) g.push([Q(0, j / nv), Q(1, j / nv)]);
-    const ring: [number, number, number][] = [...P, P[0]].map((p) => [p[0], Y * 1.5, p[1]]);
+    for (let x = x0; x <= x1 + 1e-6; x += FT) g.push([[x, Y, z0], [x, Y, z1]]);
+    for (let z = z0; z <= z1 + 1e-6; z += FT) g.push([[x0, Y, z], [x1, Y, z]]);
+    const ring: [number, number, number][] = [...polygon, polygon[0]].map((p) => [p[0], Y * 2, p[1]]);
     return { outline: ring, grid: g };
   }, [polygon]);
   return (
     <group>
-      {grid.map((pts, i) => <Line key={i} points={pts} color="#38d430" lineWidth={1} opacity={0.35} transparent />)}
+      {grid.map((pts, i) => <Line key={i} points={pts} color="#38d430" lineWidth={1} opacity={0.25} transparent />)}
       <Line points={outline} color="#ff3b3b" lineWidth={2} />
     </group>
   );
@@ -123,32 +100,6 @@ export function StagingScene({ calibration, imageUrl, onBack }: Props) {
     const n = polygon.length;
     return [polygon.reduce((s, p) => s + p[0], 0) / n, polygon.reduce((s, p) => s + p[1], 0) / n];
   }, [polygon]);
-
-  // Room bounds (the walls). Objects should stay inside; crossing the back/side walls
-  // is flagged in red. (The near edge is the open, camera-facing side.)
-  const bounds = useMemo(() => {
-    const xs = polygon.map((p) => p[0]), zs = polygon.map((p) => p[1]);
-    return { minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs) };
-  }, [polygon]);
-
-  function isCrossing(o: PlacedObject): boolean {
-    const { hx, hz } = halfExtents(o);
-    const [x, , z] = o.position;
-    const e = 0.01;
-    return x + hx > bounds.maxX + e || x - hx < bounds.minX - e || z + hz > bounds.maxZ + e;
-  }
-
-  function snapWall(side: 'left' | 'right' | 'back') {
-    if (!selectedId) return;
-    setObjects((os) => os.map((o) => {
-      if (o.id !== selectedId) return o;
-      const { hx, hz } = halfExtents(o);
-      const [x, , z] = o.position;
-      const nx = side === 'left' ? bounds.minX + hx : side === 'right' ? bounds.maxX - hx : x;
-      const nz = side === 'back' ? bounds.maxZ - hz : z;
-      return { ...o, position: [nx, 0, nz] };
-    }));
-  }
 
   // Snap orientations = the real wall directions (+ their opposites). For a rectangle
   // these are 0°/90°/180°/270°; for a measured quad they follow the actual walls.
@@ -228,16 +179,9 @@ export function StagingScene({ calibration, imageUrl, onBack }: Props) {
             <div className="mini">
               floor pos ({formatFeetInches(selected.position[0])}, {formatFeetInches(selected.position[2])})
             </div>
-            {isCrossing(selected) && <div className="error">⚠ crossing a wall — snap it back inside</div>}
             <div className="actions">
-              <button onClick={rotateSelected}>Rotate (snap wall)</button>
+              <button onClick={rotateSelected}>Rotate (align to box)</button>
               <button className="danger" onClick={removeSelected}>Remove</button>
-            </div>
-            <div className="mini">Snap against wall:</div>
-            <div className="actions">
-              <button className="ghost" onClick={() => snapWall('left')}>← Left</button>
-              <button className="ghost" onClick={() => snapWall('back')}>↑ Back</button>
-              <button className="ghost" onClick={() => snapWall('right')}>Right →</button>
             </div>
             <div className="mini">Swap to:</div>
             <div className="preset-list">
@@ -250,8 +194,9 @@ export function StagingScene({ calibration, imageUrl, onBack }: Props) {
 
         <label className="toggle">
           <input type="checkbox" checked={showGuides} onChange={(e) => setShowGuides(e.target.checked)} />
-          Show floor outline + 1 ft grid
+          Show reference box + 1 ft grid
         </label>
+        <p className="hint tiny">The red box is your measured reference; the grid extends across the floor — place furniture anywhere.</p>
       </div>
 
       <div className="stage">
@@ -268,17 +213,11 @@ export function StagingScene({ calibration, imageUrl, onBack }: Props) {
           <directionalLight position={[3, 6, 2]} intensity={1.1} />
           <FloorPlane onMove={updateSelectedPos} />
           {showGuides && <FloorGuides polygon={polygon} />}
-          {objects.map((o) => {
-            const crossing = isCrossing(o);
-            return (
-              <group key={o.id}>
-                <Box obj={o} selected={o.id === selectedId} dragging={o.id === draggingId} crossing={crossing}
-                  onSelect={() => setSelectedId(o.id)}
-                  onGrab={() => { draggingRef.current = o.id; setDraggingId(o.id); }} />
-                {crossing && <Line points={footprintRing(o)} color="#ff1a1a" lineWidth={3} />}
-              </group>
-            );
-          })}
+          {objects.map((o) => (
+            <Box key={o.id} obj={o} selected={o.id === selectedId} dragging={o.id === draggingId}
+              onSelect={() => setSelectedId(o.id)}
+              onGrab={() => { draggingRef.current = o.id; setDraggingId(o.id); }} />
+          ))}
         </Canvas>
       </div>
     </div>
