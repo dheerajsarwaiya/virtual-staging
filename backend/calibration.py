@@ -313,6 +313,28 @@ def _wall_top_correspondences(objp_floor, wall_tops):
     return h, np.asarray(extra_obj, float), np.asarray(extra_px, float)
 
 
+def _solve_scene(objp_floor, imgp, vertical, W, H, exif_focal):
+    """Recover K + pose for one floor orientation, adding vertical references if given.
+
+    Focal (fx=fy) is always recovered, never taken from the seed — a wrong focal = wrong
+    field of view = wrong vertical scale. A height reference adds off-plane points that
+    make focal recovery robust to imprecise clicks. Returns
+    (K, rvec, tvec, R, rms, ceiling_height_m, height_warning).
+    """
+    ceiling_height_m = None
+    height_warning = None
+    if vertical is not None:
+        ceiling_height_m, extra_obj, extra_px = _wall_top_correspondences(objp_floor, vertical)
+        objp_solve = np.vstack([objp_floor, extra_obj])
+        imgp_solve = np.vstack([imgp.reshape(-1, 2), extra_px]).reshape(-1, 1, 2)
+    else:
+        objp_solve, imgp_solve = objp_floor, imgp
+        height_warning = ("tip: add a ~1 ft height reference to lock the vertical scale "
+                          "(recommended for real photos)")
+    K, rvec, tvec, R, rms = _refine_focal_full(objp_solve, imgp_solve, W, H, exif_focal)
+    return K, rvec, tvec, R, rms, ceiling_height_m, height_warning
+
+
 def calibrate(
     image: Image.Image,
     floor_corners_px: Sequence[Point],
@@ -372,49 +394,28 @@ def calibrate(
         crop_box = (0, 0, W, H)
 
     imgp = corners.reshape(-1, 1, 2)  # floor image points
-
-    # Resolve the mirror ambiguity: a quad and its reflection share the same side/
-    # diagonal/angle measurements, so the reconstruction is only known up to a flip
-    # across the near edge. The image clicks decide it — keep whichever orientation
-    # reprojects better. (Rectangles are mirror-symmetric, so this is a no-op there.)
-    if floor_quad_m is not None:
-        seedK = _seed_intrinsics(W, H, exif_focal)
-        objp_mirror = objp.copy(); objp_mirror[:, 2] *= -1.0
-        r_a, r_b = None, None
-        try:
-            rv, tv, _ = _solve_planar(objp, imgp, seedK); r_a = _reproj_rms(objp, imgp, rv, tv, seedK)
-        except Exception:
-            r_a = float("inf")
-        try:
-            rv, tv, _ = _solve_planar(objp_mirror, imgp, seedK); r_b = _reproj_rms(objp_mirror, imgp, rv, tv, seedK)
-        except Exception:
-            r_b = float("inf")
-        if r_b < r_a:
-            objp = objp_mirror
-
-    # Recover the focal length (fx=fy) — never trust the seeded guess, since a wrong
-    # focal = wrong field of view = wrong VERTICAL scale (close objects blow up to fill
-    # the frame). A height reference (points at a known height above the floor) adds
-    # off-plane constraints that make focal recovery robust to imprecise clicks; without
-    # one the focal comes from the floor alone, which is correct but noise-sensitive.
     vertical = wall_tops if wall_tops is not None else ceiling
-    ceiling_height_m: Optional[float] = None
-    height_warning: Optional[str] = None
 
-    if vertical is not None:
-        ceiling_height_m, extra_obj, extra_px = _wall_top_correspondences(objp, vertical)
-        objp_solve = np.vstack([objp, extra_obj])
-        imgp_solve = np.vstack([imgp.reshape(-1, 2), extra_px]).reshape(-1, 1, 2)
-    else:
-        objp_solve, imgp_solve = objp, imgp
-        height_warning = ("tip: add a ~1 ft height reference to lock the vertical scale "
-                          "(recommended for real photos)")
-
-    K, rvec, tvec, R, rms = _refine_focal_full(objp_solve, imgp_solve, W, H, exif_focal)
-
+    # Try both floor orientations and prefer the PHYSICALLY VALID pose. A shape and its
+    # mirror (reflection across the near edge) share every side/diagonal/angle, so only
+    # the image disambiguates — and the two orientations are exactly the two folds
+    # (camera above vs below the floor). Selecting camera-above resolves both at once; a
+    # camera below the floor (negative height) is never a real room photo.
+    objp_mirror = objp.copy()
+    objp_mirror[:, 2] *= -1.0
+    candidates = []
+    for cand in (objp, objp_mirror):
+        try:
+            res = _solve_scene(cand, imgp, vertical, W, H, exif_focal)
+        except Exception:
+            continue
+        height = float(_camera_position_world(res[3], res[2].reshape(3))[1])
+        candidates.append((cand, res, height))
+    if not candidates:
+        raise ValueError("could not solve the camera pose; check clicks and dimensions")
+    candidates.sort(key=lambda c: (0 if c[2] > 0 else 1, c[1][4]))  # valid first, then rms
+    objp, (K, rvec, tvec, R, rms, ceiling_height_m, height_warning), camera_height_m = candidates[0]
     tvec = tvec.reshape(3)
-    C = _camera_position_world(R, tvec)
-    camera_height_m = float(C[1])  # = -(R^T t)[1], world Y up, floor at Y=0
 
     # Snap axes = the two floor edges meeting at corner 0 (P0->P1 and P0->P3).
     # For a rectangle these come out [1,0,0] and [0,0,1]; for a quad they follow the

@@ -197,6 +197,21 @@ def test_right_angle_corner_calibrates_and_diagonal_free():
     assert np.allclose(cal.floor_polygon, [[0, 0], [3.0, 0], [2.6, 4.0], [0, 4.0]], atol=1e-3)
 
 
+def test_rectangle_fold_never_goes_below_floor():
+    """A rectangle whose clicks correspond to the 'other fold' must still resolve to a
+    camera ABOVE the floor (never a negative height) — the reported bug."""
+    rect = _floor_corners_world()
+    mirror = np.array([[x, 0.0, -z] for (x, _, z) in rect], float)  # reflected across near edge
+    R_gt, t_gt = look_at_world_to_camera(np.array([FLOOR_W / 2, 1.5, 1.0]),
+                                         np.array([FLOOR_W / 2, 0.0, -FLOOR_L / 2]))
+    K_gt = intrinsics(W, H, FOCAL)
+    clicks = project(mirror, R_gt, t_gt, K_gt)
+    cal = calibrate(_blank_padded(), [tuple(c) for c in clicks], {"w": FLOOR_W, "l": FLOOR_L})
+    assert cal.camera_height_m > 0, cal.camera_height_m
+    assert abs(cal.camera_height_m - 1.5) < 0.05
+    assert cal.reproj_error_px < 1.0
+
+
 def test_mirror_ambiguity_resolved_by_clicks():
     """Reversed click winding must still calibrate — the mirror is resolved by the image."""
     quad = [[0, 0, 0], [3.6, 0, 0], [3.0, 0, 4.2], [0.6, 0, 4.2]]  # asymmetric trapezoid

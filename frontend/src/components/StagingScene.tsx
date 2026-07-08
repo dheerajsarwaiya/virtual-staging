@@ -60,18 +60,28 @@ function Box({ obj, selected, onSelect, onGrab, dragging }: {
   );
 }
 
-// The real floor outline (from floor_polygon) + a 1 ft reference grid over its bbox.
+// Floor outline (from floor_polygon) + a ~1 ft grid that STICKS to the four corners.
+// A bilinear map over the corners keeps the grid glued to the real edges for any quad
+// shape, so lines never spill onto the walls or appear to float above the floor.
 function FloorGuides({ polygon }: { polygon: [number, number][] }) {
   const { outline, grid } = useMemo(() => {
-    const xs = polygon.map((p) => p[0]);
-    const zs = polygon.map((p) => p[1]);
-    const [minX, maxX] = [Math.min(...xs), Math.max(...xs)];
-    const [minZ, maxZ] = [Math.min(...zs), Math.max(...zs)];
-    // 1 ft grid over the floor's bounding box (step in world meters).
+    const P = polygon; // 4 corners [x,z] in order P0,P1,P2,P3
+    const Y = 0.005;   // hair above the floor to avoid z-fighting
+    const lerp = (a: [number, number], b: [number, number], t: number): [number, number] =>
+      [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    const Q = (u: number, v: number): [number, number, number] => {
+      const a = lerp(P[0], P[1], u); // bottom edge P0->P1
+      const b = lerp(P[3], P[2], u); // top edge P3->P2
+      const p = lerp(a, b, v);
+      return [p[0], Y, p[1]];
+    };
+    const dist = (a: [number, number], b: [number, number]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+    const nu = Math.max(1, Math.round((dist(P[0], P[1]) + dist(P[3], P[2])) / 2 / FT));
+    const nv = Math.max(1, Math.round((dist(P[0], P[3]) + dist(P[1], P[2])) / 2 / FT));
     const g: [number, number, number][][] = [];
-    for (let x = minX; x <= maxX + 1e-6; x += FT) g.push([[x, 0.001, minZ], [x, 0.001, maxZ]]);
-    for (let z = minZ; z <= maxZ + 1e-6; z += FT) g.push([[minX, 0.001, z], [maxX, 0.001, z]]);
-    const ring: [number, number, number][] = [...polygon, polygon[0]].map((p) => [p[0], 0.002, p[1]]);
+    for (let i = 0; i <= nu; i++) g.push([Q(i / nu, 0), Q(i / nu, 1)]);
+    for (let j = 0; j <= nv; j++) g.push([Q(0, j / nv), Q(1, j / nv)]);
+    const ring: [number, number, number][] = [...P, P[0]].map((p) => [p[0], Y * 1.5, p[1]]);
     return { outline: ring, grid: g };
   }, [polygon]);
   return (
