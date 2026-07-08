@@ -7,6 +7,9 @@ Categories: `feat` `fix` `refactor` `docs` `test` `chore`.
 
 ## [Unreleased]
 
+- `docs`: refresh the metric-calibration feature doc — floor-first priority (floor is ground
+  truth), single-view door metrology, live fit feedback, the reference-cuboid model, and a
+  "hard-won learnings" section (`docs/features/07-07-metric-calibration.md`).
 - `feat`: the cuboid is a metric REFERENCE, not the room boundary — the real room can be
   bigger. The floor grid now extends ~6 ft beyond the reference box across the surrounding
   floor, furniture places anywhere on it, and the wall-crossing warning + wall-snap buttons
