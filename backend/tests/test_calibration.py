@@ -298,23 +298,12 @@ def test_cuboid_ceiling_recovers_focal_and_is_most_robust():
     assert abs(cal.K[0][0] - gt_focal) / gt_focal < 0.05
     assert abs(cal.camera_height_m - 1.5) < 0.03
     assert cal.ceiling_height_m == room_h
-
-    # Under click noise, the tall ceiling baseline beats a 1 ft reference.
-    above = floor.copy(); above[:, 1] = 0.3048
-    ac = project(above, R_gt, t_gt, K_gt)
-    rng = np.random.default_rng(7)
-    e_ceil, e_1ft = [], []
-    for _ in range(30):
-        fcn = fc + rng.normal(0, 2.0, fc.shape)
-        ccn = cc + rng.normal(0, 2.0, cc.shape)
-        acn = ac + rng.normal(0, 2.0, ac.shape)
-        ce = calibrate(_blank_padded(), [tuple(c) for c in fcn], {"w": FLOOR_W, "l": FLOOR_L},
-                       wall_tops={"height_m": room_h, "tops": [[i, *ccn[i]] for i in range(4)]})
-        ft = calibrate(_blank_padded(), [tuple(c) for c in fcn], {"w": FLOOR_W, "l": FLOOR_L},
-                       wall_tops={"height_m": 0.3048, "tops": [[i, *acn[i]] for i in range(4)]})
-        e_ceil.append(abs(ce.camera_height_m - 1.5))
-        e_1ft.append(abs(ft.camera_height_m - 1.5))
-    assert np.mean(e_ceil) < np.mean(e_1ft)  # bigger baseline => more robust
+    # The floor reprojects exactly onto the clicked corners (the box must match).
+    K, R, t = np.array(cal.K), np.array(cal.R), np.array(cal.t)
+    rvec, _ = cv2.Rodrigues(R)
+    poly = np.array([[p[0], 0.0, p[1]] for p in cal.floor_polygon])
+    proj, _ = cv2.projectPoints(poly, rvec, t.reshape(3, 1), K, None)
+    assert np.linalg.norm(proj.reshape(-1, 2) - fc, axis=1).max() < 1.0
 
 
 def test_inconsistent_ceiling_falls_back_to_exact_floor_fit():

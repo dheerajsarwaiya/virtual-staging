@@ -336,12 +336,14 @@ def _solve_scene(objp_floor, imgp, vertical, W, H, exif_focal):
     imgp_all = np.vstack([imgp.reshape(-1, 2), extra_px]).reshape(-1, 1, 2)
     Ka, rva, tva, Ra, rmsa = _refine_focal_full(objp_all, imgp_all, W, H, exif_focal)
 
-    # Use the richer 8-point solve only when the vertical points actually fit; otherwise
-    # keep the exact floor fit (so the floor still matches the box) and flag the height.
-    if rmsa <= max(3.0 * rmsf, REPROJ_WARN_PX):
+    # The floor MUST keep matching the clicked box. Use the richer 8-point solve only when
+    # it doesn't pull the floor off those corners; otherwise keep the exact floor fit (the
+    # ceiling was inconsistent — a wrong wall height or mis-placed ceiling nodes) and flag it.
+    rms_floor_via_8pt = _reproj_rms(objp_floor, imgp, rva, tva, Ka)
+    if rms_floor_via_8pt <= rmsf + 2.0:
         return Ka, rva, tva, Ra, rmsa, ceiling_height_m, None
-    warn = (f"height/ceiling points look inconsistent (fit {rmsa:.0f}px) — used the floor "
-            f"only; re-check the ceiling corners or the wall height")
+    warn = (f"height/ceiling points look inconsistent (fit {rmsa:.0f}px) — used the floor only "
+            f"so it matches your box; re-check the ceiling corners or the wall height")
     return Kf, rvf, tvf, Rf, rmsf, ceiling_height_m, warn
 
 
