@@ -187,6 +187,60 @@ def test_far_wall_tops_harden_tilt():
     assert abs(cal.camera_height_m - 1.5) < 0.02
 
 
+# --- focal / vertical scale from a height reference -------------------------------
+
+GT_FOCAL = 820.0  # a REAL camera focal, deliberately unequal to the seed (1.2*1024=1228.8)
+
+
+def _height_ref_gt():
+    K_gt = intrinsics(W, H, GT_FOCAL)
+    R_gt, t_gt = look_at_world_to_camera(np.array([FLOOR_W / 2, 1.55, -1.0]),
+                                         np.array([FLOOR_W / 2, 0.0, FLOOR_L / 2]))
+    floor = _floor_corners_world()
+    above = floor.copy(); above[:, 1] = 0.3048  # ~1 ft up
+    return R_gt, t_gt, K_gt, project(floor, R_gt, t_gt, K_gt), project(above, R_gt, t_gt, K_gt)
+
+
+def test_focal_recovered_not_taken_from_seed():
+    """Focal must be RECOVERED (a wrong seed = wrong FoV = wrong heights). Even floor-only
+    recovers it in the clean case; the seed 1.2*max is never trusted as-is."""
+    _, _, _, floor_clicks, _ = _height_ref_gt()
+    cal = calibrate(_blank_padded(), [tuple(c) for c in floor_clicks], {"w": FLOOR_W, "l": FLOOR_L})
+    assert cal.reproj_error_px < 1.0
+    assert abs(cal.K[0][0] - GT_FOCAL) / GT_FOCAL < 0.05   # recovered ~820, not the 1228.8 seed
+    assert abs(cal.camera_height_m - 1.55) < 0.03
+    assert cal.warning and "height reference" in cal.warning  # soft tip when none given
+
+
+def test_1ft_reference_recovers_focal_and_clears_tip():
+    _, _, _, floor_clicks, above_clicks = _height_ref_gt()
+    tops = [[i, float(above_clicks[i][0]), float(above_clicks[i][1])] for i in range(4)]
+    cal = calibrate(_blank_padded(), [tuple(c) for c in floor_clicks], {"w": FLOOR_W, "l": FLOOR_L},
+                    wall_tops={"height_m": 0.3048, "tops": tops})
+    assert cal.reproj_error_px < 1.0
+    assert abs(cal.K[0][0] - GT_FOCAL) / GT_FOCAL < 0.05
+    assert abs(cal.camera_height_m - 1.55) < 0.03
+    assert cal.warning is None
+
+
+def test_1ft_reference_improves_height_under_click_noise():
+    """The real value of the 1 ft reference: off-plane points stabilize focal recovery
+    against imprecise clicks, so heights are more accurate."""
+    _, _, _, fc, ac = _height_ref_gt()
+    rng = np.random.default_rng(42)
+    e_only, e_ref = [], []
+    for _ in range(40):
+        fcn = fc + rng.normal(0, 2.0, fc.shape)  # ~2px click noise
+        acn = ac + rng.normal(0, 2.0, ac.shape)
+        only = calibrate(_blank_padded(), [tuple(c) for c in fcn], {"w": FLOOR_W, "l": FLOOR_L})
+        tops = [[i, float(acn[i][0]), float(acn[i][1])] for i in range(4)]
+        ref = calibrate(_blank_padded(), [tuple(c) for c in fcn], {"w": FLOOR_W, "l": FLOOR_L},
+                        wall_tops={"height_m": 0.3048, "tops": tops})
+        e_only.append(abs(only.camera_height_m - 1.55))
+        e_ref.append(abs(ref.camera_height_m - 1.55))
+    assert np.mean(e_ref) < np.mean(e_only)  # the reference measurably helps
+
+
 # --- frame contract ---------------------------------------------------------------
 
 def test_resize_and_pad_produces_canonical_frame():

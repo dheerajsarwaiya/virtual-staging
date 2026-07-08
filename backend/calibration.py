@@ -205,24 +205,32 @@ def _solve_planar(objp: np.ndarray, imgp: np.ndarray, K: np.ndarray):
     return candidates[0][:3]  # (rvec, tvec, R)
 
 
-def _refine_focal(objp, imgp, width, height, exif_focal):
-    """Coarse 1D search over focal length to minimize reprojection error.
+def _refine_focal_full(objp, imgp, width, height, exif_focal):
+    """Recover focal length (fx=fy) from a NON-coplanar point set.
 
-    Only worth running when the seed focal is clearly off (high reproj error). Keeps
-    us scipy-free — re-solves the planar problem across a range of focals and keeps
-    the best. Returns (K, rvec, tvec, R, rms).
+    Floor points alone leave the focal free (they reproject exactly for any focal — the
+    reason object heights are otherwise a guess). Once off-plane reference points are
+    included, the focal becomes observable: sweep it, re-solve the pose, and keep the
+    focal with the lowest reprojection error over ALL points. Coarse then fine.
+    Returns (K, rvec, tvec, R, rms).
     """
     base = exif_focal if exif_focal else 1.2 * max(width, height)
     cx, cy = width / 2.0, height / 2.0
-    best = None
-    # Sweep 0.5x .. 2.0x the seed focal.
-    for scale in np.linspace(0.5, 2.0, 61):
-        focal = base * scale
+
+    def solve_at(focal):
         K = np.array([[focal, 0, cx], [0, focal, cy], [0, 0, 1]], dtype=np.float64)
         rvec, tvec, R = _solve_planar(objp, imgp, K)
-        rms = _reproj_rms(objp, imgp, rvec, tvec, K)
-        if best is None or rms < best[-1]:
-            best = (K, rvec, tvec, R, rms)
+        return K, rvec, tvec, R, _reproj_rms(objp, imgp, rvec, tvec, K)
+
+    best, best_scale = None, 1.0
+    for scale in np.linspace(0.4, 2.6, 111):        # real focals vary widely
+        c = solve_at(base * scale)
+        if best is None or c[-1] < best[-1]:
+            best, best_scale = c, scale
+    for scale in np.linspace(max(0.3, best_scale - 0.04), best_scale + 0.04, 41):
+        c = solve_at(base * scale)
+        if c[-1] < best[-1]:
+            best = c
     return best
 
 
@@ -244,32 +252,23 @@ def _normalize_wall_tops(wall_tops: dict) -> Tuple[float, list]:
     return h, tops
 
 
-def _refine_with_wall_tops(objp_floor, imgp_floor, wall_tops, K, rvec_init, tvec_init):
-    """Add vertical (wall-top) correspondences and re-solve for a stabler pose.
+def _wall_top_correspondences(objp_floor, wall_tops):
+    """Build off-plane reference points from a wall-top spec.
 
-    Each top point sits directly above floor corner ``i`` at world Y = +h, giving the
-    solve a vertical constraint that tightens the camera's pitch/tilt. Works for any
-    floor shape and any subset of corners (2 far-wall tops are enough to help a lot).
-    Uses ITERATIVE with the prior pose as guess.
+    Each top point sits directly above floor corner ``i`` at world Y = +h — e.g. a mark
+    ~1 ft above each corner, or the far wall's top corners. Returns
+    (height_m, extra_obj (M,3), extra_px (M,2)); these break the floor's planar
+    degeneracy so the focal length (hence vertical scale) becomes solvable.
     """
     h, tops = _normalize_wall_tops(wall_tops)
     floor_pts = np.asarray(objp_floor, dtype=np.float64)
     extra_obj, extra_px = [], []
     for idx, x, y in tops:
         p = floor_pts[idx].copy()
-        p[1] = h  # lift that floor corner straight up to the wall top
+        p[1] = h  # lift that floor corner straight up to the reference height
         extra_obj.append(p)
         extra_px.append([x, y])
-
-    objp = np.vstack([floor_pts, np.asarray(extra_obj)])
-    imgp = np.vstack([imgp_floor.reshape(-1, 2), np.asarray(extra_px)])
-    ok, rvec, tvec = cv2.solvePnP(
-        objp, imgp, K, None, rvec_init.copy(), tvec_init.copy(),
-        useExtrinsicGuess=True, flags=cv2.SOLVEPNP_ITERATIVE,
-    )
-    if not ok:
-        return rvec_init, tvec_init, objp, imgp
-    return rvec, tvec, objp, imgp
+    return h, np.asarray(extra_obj, float), np.asarray(extra_px, float)
 
 
 def calibrate(
@@ -326,28 +325,27 @@ def calibrate(
     if crop_box is None:
         crop_box = (0, 0, W, H)
 
-    imgp = corners.reshape(-1, 1, 2)
+    imgp = corners.reshape(-1, 1, 2)  # floor image points
 
-    K = _seed_intrinsics(W, H, exif_focal)
-    rvec, tvec, R = _solve_planar(objp, imgp, K)
-    rms = _reproj_rms(objp, imgp, rvec, tvec, K)
-
-    # If the seed focal is clearly wrong, refine it (keeps M1 simple: only when needed).
-    if rms > REPROJ_WARN_PX:
-        K, rvec, tvec, R, rms = _refine_focal(objp, imgp, W, H, exif_focal)
-
-    # Optional vertical (wall-top) correspondences harden the pose — especially the
-    # camera tilt. `ceiling` (full 4-corner) and `wall_tops` (partial, e.g. the far
-    # wall's 2 top corners) both feed the same mechanism.
-    ceiling_height_m: Optional[float] = None
+    # Recover the focal length (fx=fy) — never trust the seeded guess, since a wrong
+    # focal = wrong field of view = wrong VERTICAL scale (close objects blow up to fill
+    # the frame). A height reference (points at a known height above the floor) adds
+    # off-plane constraints that make focal recovery robust to imprecise clicks; without
+    # one the focal comes from the floor alone, which is correct but noise-sensitive.
     vertical = wall_tops if wall_tops is not None else ceiling
+    ceiling_height_m: Optional[float] = None
+    height_warning: Optional[str] = None
+
     if vertical is not None:
-        ceiling_height_m = float(vertical["height_m"])
-        rvec, tvec, objp_full, imgp_full = _refine_with_wall_tops(
-            objp, imgp, vertical, K, rvec, tvec
-        )
-        R, _ = cv2.Rodrigues(rvec)
-        rms = _reproj_rms(objp_full, imgp_full, rvec, tvec, K)
+        ceiling_height_m, extra_obj, extra_px = _wall_top_correspondences(objp, vertical)
+        objp_solve = np.vstack([objp, extra_obj])
+        imgp_solve = np.vstack([imgp.reshape(-1, 2), extra_px]).reshape(-1, 1, 2)
+    else:
+        objp_solve, imgp_solve = objp, imgp
+        height_warning = ("tip: add a ~1 ft height reference to lock the vertical scale "
+                          "(recommended for real photos)")
+
+    K, rvec, tvec, R, rms = _refine_focal_full(objp_solve, imgp_solve, W, H, exif_focal)
 
     tvec = tvec.reshape(3)
     C = _camera_position_world(R, tvec)
@@ -361,9 +359,12 @@ def calibrate(
     wall_dirs = [(e1 / np.linalg.norm(e1)).tolist(), (e2 / np.linalg.norm(e2)).tolist()]
     floor_polygon = [[float(p[0]), float(p[2])] for p in objp]
 
-    warning = None
+    warnings = []
     if rms > REPROJ_WARN_PX:
-        warning = f"high reprojection error ({rms:.1f}px > {REPROJ_WARN_PX}px); check corner order/dims"
+        warnings.append(f"high reprojection error ({rms:.1f}px > {REPROJ_WARN_PX}px); check corner order/dims")
+    if height_warning:
+        warnings.append(height_warning)
+    warning = "; ".join(warnings) if warnings else None
 
     return SceneCalibration(
         frame={"width": W, "height": H, "crop_box": list(crop_box)},

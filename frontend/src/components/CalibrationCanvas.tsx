@@ -8,9 +8,11 @@ interface Props {
 }
 
 type Shape = 'rect' | 'quad';
+type RefMode = 'none' | 'corners' | 'farwall';
 type Pt = [number, number];
 
-// A feet-and-inches text field with a live parsed preview.
+const REF_WANTED: Record<RefMode, number> = { none: 0, corners: 4, farwall: 2 };
+
 function LengthField({ label, value, onChange }: {
   label: string; value: string; onChange: (v: string) => void;
 }) {
@@ -29,28 +31,29 @@ export function CalibrationCanvas({ onCalibrated }: Props) {
   const [imageUrl, setImageUrl] = useState('');
   const [shape, setShape] = useState<Shape>('rect');
 
-  const [clicks, setClicks] = useState<Pt[]>([]);       // 4 floor corners (raw px)
-  const [wallTops, setWallTops] = useState<Pt[]>([]);   // far-wall top clicks (raw px)
+  const [clicks, setClicks] = useState<Pt[]>([]);     // 4 floor corners (raw px)
+  const [refClicks, setRefClicks] = useState<Pt[]>([]); // height-reference clicks (raw px)
 
   // Rectangle inputs
   const [widthS, setWidthS] = useState("12'");
   const [lengthS, setLengthS] = useState("14'");
-  // Quad inputs (sides in click order + one diagonal)
+  // Quad inputs
   const [s12, setS12] = useState("12'");
   const [s23, setS23] = useState("14'");
   const [s34, setS34] = useState("12'");
   const [s41, setS41] = useState("14'");
   const [diag, setDiag] = useState("18' 5\"");
-  // Optional far-wall height
-  const [useWall, setUseWall] = useState(false);
-  const [wallH, setWallH] = useState("8'");
+  // Height reference
+  const [refMode, setRefMode] = useState<RefMode>('corners');
+  const [refHeight, setRefHeight] = useState("1'");
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const imgRef = useRef<HTMLImageElement>(null);
 
-  const phase: 'floor' | 'wall' | 'done' =
-    clicks.length < 4 ? 'floor' : useWall && wallTops.length < 2 ? 'wall' : 'done';
+  const refWanted = REF_WANTED[refMode];
+  const phase: 'floor' | 'ref' | 'done' =
+    clicks.length < 4 ? 'floor' : refClicks.length < refWanted ? 'ref' : 'done';
 
   function onPickFile(e: React.ChangeEvent<HTMLInputElement>) {
     const f = e.target.files?.[0];
@@ -58,7 +61,7 @@ export function CalibrationCanvas({ onCalibrated }: Props) {
     setFile(f);
     setImageUrl(URL.createObjectURL(f));
     setClicks([]);
-    setWallTops([]);
+    setRefClicks([]);
     setError('');
   }
 
@@ -74,20 +77,28 @@ export function CalibrationCanvas({ onCalibrated }: Props) {
   function onImageClick(e: React.MouseEvent<HTMLImageElement>) {
     const p = toRaw(e);
     if (phase === 'floor') setClicks([...clicks, p]);
-    else if (phase === 'wall') setWallTops([...wallTops, p]);
+    else if (phase === 'ref') setRefClicks([...refClicks, p]);
   }
 
-  // Associate each wall-top click with the floor corner nearest below it (image space).
-  const wallTopIndices = useMemo(
-    () => wallTops.map((w) => {
+  function onSetRefMode(m: RefMode) {
+    setRefMode(m);
+    setRefClicks([]);
+    setRefHeight(m === 'farwall' ? "8'" : "1'");
+  }
+
+  // Which floor corner each reference click belongs to. 'corners' mode is in order
+  // (ref i sits above corner i); 'farwall' picks the nearest floor corner.
+  const refIndices = useMemo(
+    () => refClicks.map((w, i) => {
+      if (refMode === 'corners') return i;
       let best = 0, bestD = Infinity;
-      clicks.forEach((c, i) => {
+      clicks.forEach((c, j) => {
         const d = (c[0] - w[0]) ** 2 + (c[1] - w[1]) ** 2;
-        if (d < bestD) { bestD = d; best = i; }
+        if (d < bestD) { bestD = d; best = j; }
       });
       return best;
     }),
-    [wallTops, clicks],
+    [refClicks, clicks, refMode],
   );
 
   async function onCalibrate() {
@@ -104,10 +115,10 @@ export function CalibrationCanvas({ onCalibrated }: Props) {
           diagonal: parseFeetInches(diag),
         };
       }
-      if (useWall && wallTops.length >= 2) {
+      if (refMode !== 'none' && refClicks.length === refWanted) {
         req.wallTops = {
-          height_m: parseFeetInches(wallH),
-          tops: wallTops.map((w, i) => [wallTopIndices[i], w[0], w[1]] as [number, number, number]),
+          height_m: parseFeetInches(refHeight),
+          tops: refClicks.map((w, i) => [refIndices[i], w[0], w[1]] as [number, number, number]),
         };
       }
       const cal = await calibrate(req);
@@ -122,14 +133,16 @@ export function CalibrationCanvas({ onCalibrated }: Props) {
   const lengthsOk = shape === 'rect'
     ? parseFeetInches(widthS) > 0 && parseFeetInches(lengthS) > 0
     : [s12, s23, s34, s41, diag].every((s) => parseFeetInches(s) > 0);
-  const wallOk = !useWall || (parseFeetInches(wallH) > 0 && wallTops.length >= 2);
-  const ready = !!file && clicks.length === 4 && lengthsOk && wallOk;
+  const refOk = refMode === 'none'
+    || (parseFeetInches(refHeight) > 0 && refClicks.length === refWanted);
+  const ready = !!file && clicks.length === 4 && lengthsOk && refOk;
 
+  const refLabel = refMode === 'corners'
+    ? `Click ~${refHeight || '1 ft'} above each corner, in order 1→2→3→4. ${refClicks.length}/4`
+    : `Click the 2 top corners of the FAR wall. ${refClicks.length}/2`;
   const hint = phase === 'floor'
     ? `Click the 4 floor corners in order, tracing the perimeter (corner 1→2 is the ${shape === 'rect' ? 'width' : 'first side'} edge). ${clicks.length}/4`
-    : phase === 'wall'
-      ? `Now click the 2 top corners of the FAR wall (above corners you already placed). ${wallTops.length}/2`
-      : 'All set — Calibrate.';
+    : phase === 'ref' ? refLabel : 'All set — Calibrate.';
 
   return (
     <div className="calibration">
@@ -160,14 +173,17 @@ export function CalibrationCanvas({ onCalibrated }: Props) {
           </div>
         )}
 
-        <label className="toggle">
-          <input type="checkbox" checked={useWall} onChange={(e) => setUseWall(e.target.checked)} />
-          Far-wall height (sharpens the camera angle)
-        </label>
-        {useWall && (
+        <h3>Height reference</h3>
+        <p className="hint tiny">Fixes the vertical scale so tall/near objects don't blow up. Recommended.</p>
+        <div className="seg vert">
+          <button className={refMode === 'corners' ? 'on' : 'off'} onClick={() => onSetRefMode('corners')}>1 ft / corner</button>
+          <button className={refMode === 'farwall' ? 'on' : 'off'} onClick={() => onSetRefMode('farwall')}>Far wall</button>
+          <button className={refMode === 'none' ? 'on' : 'off'} onClick={() => onSetRefMode('none')}>None</button>
+        </div>
+        {refMode !== 'none' && (
           <div className="fields">
-            <LengthField label="Wall height" value={wallH} onChange={setWallH} />
-            <p className="hint tiny">After the 4 floor clicks, click the far wall's 2 top corners.</p>
+            <LengthField label={refMode === 'corners' ? 'Height / corner' : 'Wall height'}
+              value={refHeight} onChange={setRefHeight} />
           </div>
         )}
 
@@ -175,8 +191,8 @@ export function CalibrationCanvas({ onCalibrated }: Props) {
           <button disabled={!ready || busy} onClick={onCalibrate}>
             {busy ? 'Calibrating…' : 'Calibrate →'}
           </button>
-          {(clicks.length > 0 || wallTops.length > 0) && (
-            <button className="ghost" onClick={() => { setClicks([]); setWallTops([]); }}>Reset clicks</button>
+          {(clicks.length > 0 || refClicks.length > 0) && (
+            <button className="ghost" onClick={() => { setClicks([]); setRefClicks([]); }}>Reset clicks</button>
           )}
         </div>
         {error && <p className="error">{error}</p>}
@@ -193,12 +209,13 @@ export function CalibrationCanvas({ onCalibrated }: Props) {
                 style={{ left: `${(c[0] / nw) * 100}%`, top: `${(c[1] / nh) * 100}%` }}>{i + 1}</div>
             );
           })}
-          {wallTops.map((c, i) => {
+          {refClicks.map((c, i) => {
             const nw = imgRef.current?.naturalWidth ?? 1;
             const nh = imgRef.current?.naturalHeight ?? 1;
+            const label = refMode === 'corners' ? `${refIndices[i] + 1}′` : 'T';
             return (
-              <div key={`w${i}`} className="marker wall"
-                style={{ left: `${(c[0] / nw) * 100}%`, top: `${(c[1] / nh) * 100}%` }}>T</div>
+              <div key={`r${i}`} className="marker vert"
+                style={{ left: `${(c[0] / nw) * 100}%`, top: `${(c[1] / nh) * 100}%` }}>{label}</div>
             );
           })}
         </div>

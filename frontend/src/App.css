@@ -90,7 +90,7 @@ button.danger { background: #c92a2a; }
 .hint.tiny { font-size: 11px; margin: 2px 0 0; }
 
 .image-wrap { position: relative; display: inline-block; line-height: 0; width: fit-content; justify-self: start; }
-.marker.wall { background: #3a7de0; }
+.marker.vert { background: #3a7de0; font-size: 11px; }
 .image-wrap img { max-width: 100%; max-height: 78vh; cursor: crosshair; border-radius: 8px; }
 .marker {
   position: absolute; transform: translate(-50%, -50%);
